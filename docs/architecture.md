@@ -8,55 +8,117 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
 
 | 文件 | 运行环境 | 职责 |
 |---|---|---|
-| `lib/index.js` | DSH 宿主 | 创建/删除 scratch 目录，注册 HTTP 路由，生成 `context.md`，注册 system-prompt section，启动清理 |
-| `lib/client/index.js` | DSH 渲染进程 | 右侧栏 tab、空白会话渲染、引用 chip、选中文字右键菜单、关闭标签页 |
+| `lib/index.js` | DSH 宿主 | 准备 `side_chat/<id>/` 与 marker、绑定 fork 子会话、注入写入边界与引用、注册 HTTP 路由、清理侧聊产物、启动清扫 |
+| `lib/client/index.js` | DSH 渲染进程 | 右侧栏 tab、fork 子会话渲染、隐藏继承历史、引用 chip、选中文字右键菜单、侧聊标题自增、顶部标签栏滚动条、关闭标签页 |
 
 `cordis.patch.yml` 只插入一条 Host row，并把这个 row 限制在 `profileContext.name === 'desktop'` 时启用；Web profile 即使误装也不会挂载。
 
 ## 一次侧聊的生命周期
 
-1. **选中文字 → 右键**
+1. **选中文字 → 右键（或空白处右键）**
    客户端从选区读取 DOM 锚点：
-   - `[data-chat-flow]` 消息行
-   - `data-chat-node-key` / `data-chat-turn`
+   - `[data-chat-flow]` 消息行 / `data-chat-node-key` / `data-chat-turn`
    - 用 `Range` 计算选中文字在该消息 `textContent` 中的字符偏移
    - 前后各 600 字、整条消息文本（上限 12k 字符）
 
 2. **准备侧聊** `POST /dsh-quote-ask/prepare`
-   宿主在 `$DSH_HOME/quote-ask/<id>/` 创建：
-   - `workspace/`：侧聊会话的 scratch cwd
-   - `marker.json`：主对话 id、quotes、anchor、状态
-   - `context.md`：模型可见上下文
-   如果 DSH 没提供 `systemPrompt` 服务，prepare 会拒绝打开，避免出现「看起来能用但模型没有上下文」的假成功。
+   宿主在主对话 cwd 下创建 `<main cwd>/side_chat/<sideChatId>/`，并在
+   `$DSH_HOME/quote-ask/<sideChatId>/marker.json` 写入 marker（主对话 id、quotes、anchor、
+   `fork: true`、状态 `prepared`）。此目录就是模型被要求写入的唯一目录，但它是提示词层面的
+   “软隔离”，不是文件系统硬边界。
 
-3. **创建空白会话**
-   客户端调用 `sessions.create({ cwd: scratchWorkspace })`，得到 session id；随后 `POST /bind` 写入 marker。
-   这个会话**不 fork 主对话**，所以 UI 没有任何继承历史。
+3. **fork 主对话**
+   客户端调用 `scope.sessions.fork({ sessionId: mainSessionId })`，得到子 session id；
+   随后 `POST /bind` 写入 marker。fork 子会话的 **cwd 保持主工作区**（这样前缀缓存可复用），
+   `side_chat/<id>/` 只是输出目录，不是 cwd。
 
-4. **模型上下文**
-   宿主注册：
+4. **绑定与注入**
+   宿主等待子 agent 就绪（最多 3 秒），比较主/子 agent 的 model（不一致会让前缀缓存失效，
+   直接拒绝绑定），然后用 `agent.inject({ role: 'user', source: { kind: 'dsh-quote-ask' } })`
+   在 **fork 前缀之后** 追加两条隐藏上下文消息：
+   - 写入边界：所有新文件、修改、草稿、成品都写到 `side_chat/<sideChatId>/`
+   - 引用与完整 anchor（`nodeKey`/`turn`/`charStart`/`charEnd`/前后文/整条消息文本），
+     并明确要求模型不要反问“具体在哪”
 
-   ```js
-   ctx.systemPrompt.section({
-     name: 'quote-ask:context',
-     order: 9500,
-     interpolate: false,
-     text: sideChatPromptContext,
-   })
-   ```
-
-   `sideChatPromptContext` 只在 agent 的 session cwd 位于 `$DSH_HOME/quote-ask/<id>/workspace` 时读取 `context.md`；其他所有会话返回空字符串（被 DSH 渲染器丢弃），所以主对话的 prompt 完全不变。
+   没有 `context.md`，没有 `system prompt` section，主对话 prompt 完全不变。这些注入行
+   在界面里按 `[data-context-injection-body]` 隐藏，所以侧聊看起来仍是空白的。
 
 5. **界面**
-   右侧栏 tab 的 body 内再放一个 `SessionProvider`（侧聊 session），渲染共享的 `conversation.content` factory；因此输入框、流式回答、工具卡片都复用官方实现。
+   右侧栏 tab 的 body 内再放一个 `SessionProvider`（fork 子 session），渲染共享的
+   `conversation.content` factory；输入框、流式回答、工具卡片都复用官方实现。
+   客户端按 `data-chat-flow-key`/`data-chat-turn` 隐藏 fork 继承来的历史行（纯视觉），
+   隐藏「加载更早」，并把右键菜单限制为只追加到当前侧聊（不能侧聊里再开侧聊）。
 
-6. **引用增删**
-   - `append-quote` / `remove-quote` 都由宿主重写 `context.md`；
-   - 删除时把删除项写入 `marker.retiredQuotes`，生成转录时用 anchor 前后文匹配并替换成「〔该引用片段已删除〕」；
+6. **侧聊标题（两处分工）**
+   - **右侧栏标签页**（侧聊面板上方的标题）显示**不带 `侧聊·` 前缀**的标题：新侧聊默认显示主对话标题，
+     问过第一句后改成 `关键词相关意图`（例如 `getline相关举例`）；
+   - **左侧对话总览**里那一行是真实会话名，始终带 `侧聊·` 前缀（`侧聊·getline相关举例`），
+     避免被当成主对话；两处标题分开维护：本地 entry 的 `title` 是标签页标题，`sessionTitle` 是已应用的
+     会话名，`displayTitleOf` / `sessionTitleOf` / `applySideChatSessionTitle` 负责换算与改名。
+   - 关键词取引用里第一个“像代码标识符”的词（跳过 `cin`/`int`/`include` 这类语言词），
+     找不到就用引用片段；意图由问题里的「举例/报错/优化/原理/区别/对比/用法/原因/详解/说明」
+     等规则归一，规则都不中就用问题前几个字。标题由宿主路由 `POST /dsh-quote-ask/side-title` 生成：
+     读取 marker 里的 quotes + 该 fork 子会话自己的第一条 `user/message`（跳过继承事件与插件注入的上下文），
+     做确定性摘要，不调用模型；
+   - 标签栏文字由插件注册的 `sidebar.right.pane.tab.title` seat 实时渲染，跟着 localStorage 里 entry 的标题变化走，
+     所以改名会立刻反映在 tab 上（tab 记录本身的 title 只在打开时读一次，靠 seat 才能实时更新）；
+   - 旧格式 `侧聊·<主对话标题> · <首问>` 的侧聊在启动时自动升级一次。
+
+7. **引用增删**
+   - `append-quote` / `remove-quote` 改 marker，并对新追加的引用补一条注入消息；
+   - 已经注入进 fork 历史的引用无法改历史，marker 是后续增删的权威列表；
    - 重新添加同一引用会从 `retiredQuotes` 移除。
 
-7. **关闭**
-   浏览器先取消生成，等待 800ms 持久化，再 `POST /cleanup`；宿主删除产物并留下 journal 凭证；客户端删除 localStorage entry/draft，并在 1.5s/6s 后补删晚写草稿。
+8. **关闭**
+   浏览器先取消生成，`POST /cleanup`；宿主删除 `side_chat/<id>/`、marker/journal 和该 fork
+   子 session 的日志、projection cache、spill 产物，主对话与主工作区永远不动。客户端隐藏
+   左侧列表行并删除本地 entry；晚写草稿在 1.5s / 6s 补删。
+
+9. **重启**
+   `open` 状态的 fork 侧聊 **跨重启保留**（标题、引用、tab 一起恢复）；宿主只在用户关闭
+   tab 时清理。启动清扫只处理 `prepared`/`closing` 残留、旧版 markerless 目录和 v1.1 侧聊。
+
+## 顶部标签栏滚动条
+
+DSH 的右侧栏标签栏由 dockkit 渲染，原生横向滚动条被 `scrollbar-width:none` 藏掉了（标签一多，后面的侧聊就点不到）。
+插件按 dockkit 的 DOM 契约找容器，不依赖哈希 class、也不靠标签文字：
+
+- `[data-sidebar-right-session]` 是右侧栏面板根，`[data-dockkit-strip]` 是标签栏，`[data-dockkit-strip-tabs]` 是其中
+  `overflow-x:auto` 的横向滚动容器；
+- 面板根带 `data-sidebar-right-open` 才算展开（收起时面板滑出屏幕，滚动条跟着隐藏）；
+- 优先选真正属于本插件的 strip：某个 tab 的 `[data-dockkit-tab-title]` 以「侧聊」开头；找不到才退化为
+  “第一个溢出的 strip / 第一个可见的 strip”。
+
+滚动条是 `position:fixed` 的 9px 细条，压在标签栏顶部 10px 的内边距里（不遮标签、不挡点击），宽度跟随滚动容器：
+
+- 拖动 thumb 用 pointer capture + 缓存的 track/thumb 宽度，`scrollLeft` 与 thumb 位移 1:1 直接跟随指针；
+- dockkit 给滚动容器设了 `scroll-behavior:smooth`，拖动与点击/滚轮期间临时切成 `auto`，松手恢复，避免“追不上指针”；
+- 点击轨道按比例跳转，`Shift`+滚轮 / `deltaX` 横向滚动；
+- 窗口 resize、滚动、DOM 变化（MutationObserver）都会触发重算。
+
+## 主对话引用的投递（1.2.1 修复）
+
+主对话的引用**不能**在 `turn/start` 里注入：`session/event` 是 append 之后的
+fire-and-forget 通知，等到前端观察到 `running` 再 POST 回来，队列早已被清空——
+1.2.0 就是这样把每一条主对话引用静默丢掉的（chip 正常、路由 200、模型看不到）。
+
+现在这条链路只有一个消费者：
+
+1. 客户端 `attach-main-quote` 把引用写进 `$DSH_HOME/quote-ask/main-quotes/<sessionId>.json` 的 `pending`；
+2. 下一轮的第一个 step，宿主 `agent/pre-step` 命中：把 `buildQuoteInjectionText(pending)`
+   作为一条 `source.kind = 'dsh-quote-ask'` 的 user 消息追加到本次请求的 `messages`；
+3. 追加成功之后才把 `pending` 搬进 `active`；`turn/end`（或 agent 空闲兜底）清 `active`。
+
+`agent/pre-step` 是 DSH 自己给 `time-context` / `agent-instructions` 注入每轮上下文的
+钩子，`decision.messages` 就是这次 provider 请求要发的消息，所以引用必然与本轮问题
+在同一次请求里到达模型。注入消息是 `source.kind = 'dsh-quote-ask'` 的 `user/message` 事件，
+会进入会话日志，客户端按 opaque 上下文注入行渲染（不是引用块，也不显示成用户提问），
+因此它在后续轮次里仍是历史的一部分。`reject` 或 `signal.aborted`
+的 step 不消费队列。附带的状态路由 `start-main-quotes` 已删除：它只读、无调用方，留着就是被替代路径的残骸；状态改为由 `main-quotes-list` 与状态文件读取。
+
+还有一个守卫：**只有携带真人提问（`source.kind === 'user'`）的 step 才能消费 pending**。
+否则「附加了引用、还没发问」的间隙里若有后台唤醒（定时任务、子代理回执、goal 续轮）开了一轮，
+引用会被那一轮吃掉，用户真正的问题反而没有引用。被唤醒轮跳过后，引用留到下一次真人提问。
 
 ## 涉及到的 DSH 扩展点
 
@@ -64,11 +126,13 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
 - `sidebar.right.pane.tab` slot：tab body
 - `conversation.content` factory：对话渲染
 - `conversation.input.left` slot：输入框工具栏里的引用 chip
-- `shell.overlay` slot：右键菜单浮层
-- `resources.register({ protocol: 'quoteask' })`：把 session 包装成 tab 可打开的资源
-- `ctx.systemPrompt.section`：模型可见上下文
-- `ctx.sessions.create` / `sessions.retain` / `sessions.using`：空白会话与关闭取消
-- `workspaceRegistry`：仅用于兼容旧版 archive 记录的 unarchive（当前版本不归档）
+- `shell.overlay` slot：右键菜单与引用面板浮层
+- `plugins.detail.section`：插件详情页里的「引用文本」开关
+- `resources.register({ protocol: 'quoteask' })`：把 fork 子 session 包装成 tab 可打开的资源
+- `sessions.fork` / `sessions.using` / `sessions.retain`：fork 子会话与关闭时取消
+- `agent.inject`（宿主侧）：侧聊写入边界与侧聊引用注入
+- `agent/pre-step`（宿主侧）：主对话引用的投递（追加到本次请求的 `messages`）
+- `ctx.webServer.register` + `connection`：宿主路由（每个路由都在 trust fence 后面）
 
 ## 为什么没有构建步骤
 
@@ -81,3 +145,5 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
 ```bash
 node test/verify.mjs
 ```
+
+`scripts/check.mjs` 是更轻的提交前检查：manifest、必需文件、两个半区的语法，再跑一遍契约测试。

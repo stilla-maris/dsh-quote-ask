@@ -1,5 +1,7 @@
 # Quote Ask · dsh-quote-ask
 
+> **Since 1.2.0**: side chats are forks of the main conversation, so the provider prefix cache is reused; their output folder is `side_chat/<id>/` under the main workspace. Quotes are appended as context messages with full anchors after the fork prefix — no `system prompt`, no `context.md`. Closing a side chat deletes that folder and the child session artifacts; old 1.1 side chats are cleaned up.
+
 > Quote Ask (引问) for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Desktop.
 > Select text in the main conversation → right-click → attach it to the next main-chat question or ask a temporary side chat that **sees the main conversation context** but **shows no inherited history**. Close its tab and every side-chat artifact is deleted.
 
@@ -21,30 +23,57 @@ and exactly where your selection came from.
 
 - **Selection → side chat**: select text in the main conversation, right-click,
   and open a side chat.
+- **Conversation-wide side chat**: right-click anywhere in the main conversation
+  except your own question bubbles and the composer, including assistant answer
+  areas, and choose “Create side chat” to open one with no quoted excerpt.
+- **Native quote switch**: DSH's own “Quote text” selection button is off by
+  default to avoid duplicate quote entries; re-enable it from the switch on the
+  plugin's detail page.
 - **Add to conversation**: the same context menu attaches the selection to the
   next turn of the main conversation. The main composer shows the same quote
   chip, accepts multiple attachments, opens the quote panel on hover/click, and
   clears them after the answered turn.
+- **Sent-quote history**: after a quoted main-chat question is answered, a
+  rounded “已选文本片段 · N” chip remains under that question; hover shows an
+  opaque floating preview, while clicking expands the full list inline in the
+  message flow. Each overlong excerpt scrolls inside a 9em cap; the expanded
+  list shows every quote, while the hover preview scrolls when it grows too
+  tall. Questions without quotes show no chip.
 - **Clean UI**: the side chat starts blank; the composer sits at the bottom like
-  a normal conversation.
+  a normal conversation. No side-chat-in-side-chat: selecting inside a side chat
+  only appends to that same side chat.
+- **Automatic side-chat titles, split across the two surfaces**: the side-panel
+  tab shows an unprefixed title — the main conversation's title for a brand-new
+  side chat, then a compact `<keyword>相关<intent>` topic after the first question
+  (e.g. `getline相关举例` for a quoted `getline(cin, s)` plus "举个例子"); the row in
+  the left conversation overview always carries the `侧聊·` prefix
+  (`侧聊·getline相关举例`) so it is never mistaken for a main conversation. Titles
+  recovered from old side chats are upgraded once at startup.
 - **Exact quote anchors**: DOM node key, turn, character offsets, surrounding
   text, and full message text are captured, so repeated words are resolved to
   the exact occurrence.
-- **Model-only main context**: user/assistant text messages, tool-result
-  summaries, and quotes are written to `context.md` and injected through a
-  scoped system-prompt section. The UI never displays them.
+- **Side chats are forks of the main conversation**: the model inherits the main
+  conversation history and reuses the provider prefix cache. The write boundary
+  and quotes are appended after the fork prefix as hidden model-only context
+  messages — no `system prompt` injection, no `context.md` — and the inherited
+  history is never rendered in the side-chat UI.
 - **Quote chip in the composer**: view, append, and delete individual quotes;
   the panel adapts to fullscreen and window resizing.
-- **Deletion is real**: deleting a quote regenerates `context.md` and redacts the
-  matching occurrence from the main transcript; re-adding it restores it.
+- **Deletion is real**: removing a quote updates the marker and the pending list
+  immediately, so the next turn no longer sees it (quotes already injected into
+  a fork history cannot be edited out; re-adding restores them).
+- **Top tab scrollbar**: when the tab strip holding the 引问 tab overflows, a thin
+  scrollbar appears at the **top** of the strip; drag it, click the track to jump,
+  or `Shift`+wheel to scroll sideways. The thumb tracks the pointer 1:1 while
+  dragging.
 - **No conversation-list pollution**: quote-ask rows are hidden without using
   DSH's archive feature, which would block model steps.
-- **Delete on close**: scratch directory, context, session log, projection
-  cache, spill data, browser draft, and cleanup proof are removed.
-- **Session-scoped lifetime**: fully quitting or restarting DSH deletes every
-  side chat left open and purges its saved browser entries/tabs, so nothing is
-  left under the ungrouped list on the next launch. A page reload (`Ctrl+R`)
-  keeps them because the Host process is still alive.
+- **Delete on close**: the side chat's `side_chat/<id>/` directory, child session
+  log, projection cache, spill data, and cleanup proof are removed; the main
+  conversation and main workspace are never touched.
+- **Side chats survive restarts**: open fork side chats (and their titles/quotes)
+  are restored after a DSH restart; they are cleaned up only when you close the
+  tab. A page reload (`Ctrl+R`) also keeps them.
 - **Local only**: no network requests, no telemetry.
 
 ## Requirements
@@ -100,13 +129,14 @@ Then fully quit and relaunch DSH. Your main conversations are untouched.
 
 ## Data & privacy
 
-The plugin reads the selected main conversation locally to build
-`$DSH_HOME/quote-ask/<id>/context.md`. That context is sent to the model as part
-of the quote-ask prompt, just like a normal DSH conversation. The plugin itself
-makes no network requests. On close it deletes the quote-ask directory, session
-log, projection cache, spill data, browser draft, and the cleanup proof; on a
-full DSH quit it also removes every side chat still open. The main conversation
-is never modified. See
+Quotes and the write boundary are appended locally as hidden context user
+messages after the fork prefix (no `context.md`, no system-prompt injection), so
+the model inherits the main conversation exactly as a normal forked DSH
+conversation would. The plugin itself makes no network requests. On close it
+deletes the `side_chat/<id>/` folder, plugin marker/journal, the child session
+log, projection cache, spill data, browser draft, and the cleanup proof. Open
+side chats survive a DSH restart and are removed only when their tab is closed.
+The main conversation and main workspace are never modified. See
 [docs/cleanup-and-compatibility.md](docs/cleanup-and-compatibility.md) for the
 exact list and crash-recovery behavior.
 

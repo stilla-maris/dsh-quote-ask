@@ -3,6 +3,51 @@
 All notable changes to this project are documented here. The project follows
 [Semantic Versioning](https://semver.org/) while DSH itself is pre-1.0.
 
+## [1.2.1] - 2026-11-29
+
+### Fixed
+
+- Main-conversation quotes now actually reach the model. In 1.2.0 the `turn/start` listener moved `pending` attachments into the active turn and emptied the queue, but it ran before anything was injected; the front end then called `start-main-quotes`, read the empty queue, skipped the injection and still answered `200 ok`. Every attached quote was dropped silently while the chip kept showing it.
+- Delivery moved to the Host's `agent/pre-step` hook: pending quotes are appended to the first step's model-visible message list and only then moved into the active turn. This is the same hook DSH's own `time-context` and `agent-instructions` use, so a quote arrives in the same provider request as the question. The injected message is a plugin-sourced `user/message` event that the client renders as an opaque context row, not a quote block.
+- `POST /dsh-quote-ask/start-main-quotes` is gone: the client stopped posting it, and once nothing called it the route itself was deleted instead of being kept as a second read-only path. `pending` has exactly one consumer.
+- Injection failures are logged through `ctx.logger` instead of being swallowed, and a rejected or aborted step leaves the queue untouched.
+- Change size: **net +95 lines**, measured against the 1.2.0 working tree with docs and tests included (only the net is quoted: rewriting this very line moves the added/deleted split by one each time); removing the dead `start-main-quotes` route on its own was net −38. 1.2.0 was never committed, so this number is not derivable from git history — the first commit after v1.0.0 squashes 1.2.0 + 1.2.1 and additionally records the new `AGENTS.md` / `START.md` / acceptance docs, so its totals describe the whole v1.0.0 → 1.2.1 span.
+- Pending quotes are only consumed by a step that carries a direct human prompt (`source.kind === 'user'`): a background wake (scheduled task, subagent settlement, goal continuation) starting in the window between attaching a quote and asking the question no longer swallows it — the quote stays pending for the real question.
+
+## [1.2.0] - 2026-11-11
+
+### Added
+
+- Side chats now name themselves from their purpose, with the two title surfaces split: the side-panel tab shows the unprefixed title (the main conversation title until the first question, then a compact `<keyword>相关<intent>` topic such as `getline相关举例`), while the row in the left conversation overview always carries the `侧聊·` prefix (`侧聊·getline相关举例`) so it is never mistaken for a main conversation. Existing side chats with the old `侧聊·<main title> · <snippet>` name are upgraded once at startup, and the tab label updates live.
+- The overflowing tab strip that holds the 引问 tab gets its own thin scrollbar at the **top** of the strip: drag the thumb (1:1 with the pointer, smooth), click the track to jump, or `Shift`+wheel to scroll sideways.
+
+### Changed
+
+- Side chats are now forked child conversations of the main conversation instead of blank scratch sessions with a full transcript injected into the system prompt.
+- Side-chat outputs live under <main cwd>/side_chat/<sideChatId>/; fork cwd stays on the main conversation so the provider prefix cache can be reused.
+- Quotes are injected after the fork prefix as context user messages with the full anchor; the model is told not to ask for the location again.
+- Closing a side chat deletes its side_chat folder plus the child session log, projection cache and spill artifacts. The main workspace is never deleted; the closed list row is hidden immediately.
+- Open fork side chats survive a DSH restart (title, quotes and tab included) and are removed only when their tab is closed. Old 1.1 side chats are cleaned up instead of keeping a second implementation.
+
+## [1.1.0]
+
+### Added
+
+- A switch on the plugin detail page controls DSH's own **「引用文本」**
+  selection button.
+- DSH's native quote button is disabled by default so selection no longer shows
+  two competing quote entries; enable it again from the plugin page when needed.
+- Right-clicking anywhere in the main conversation except the user's own
+  question bubbles and the composer offers **「创建侧边聊天」**: a side chat with
+  no quoted excerpt, still backed by the main conversation history.
+- Sent quoted questions now retain a collapsed “已选文本片段 · N” chip under the
+  user bubble; hovering shows an opaque floating preview, while clicking expands
+  the full list inline in the message flow. Each overlong excerpt scrolls within
+  a 9em cap; the expanded list shows all quotes, and the hover preview scrolls
+  when it grows too tall. Questions without quotes show no chip.
+- Hidden DSH's conversation-width drag handles, so the main conversation no
+  longer exposes a resizable blank gutter on either side.
+
 ## [1.0.0] — 2026-11-02
 
 ### Added
