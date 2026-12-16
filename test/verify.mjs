@@ -248,10 +248,25 @@ async function main() {
   // Main-conversation quotes travel through `agent/pre-step`, never through a
   // route: the pending queue is appended to the step's model-visible messages
   // and only then moved into the active turn.
+  // 1.2.7 — the model gets the excerpt plus a short locating context; the
+  // stored anchor (offsets, node key, full message) stays Host-side.
+  const longBefore = 'BEFORE_FAR ' + '前'.repeat(500) + ' BEFORE_NEAR'
+  const longAfter = 'AFTER_NEAR ' + '后'.repeat(500) + ' AFTER_FAR'
+  const longMessageText = 'FULL_MESSAGE_HEAD ' + '整条消息原文'.repeat(1500) + ' FULL_MESSAGE_TAIL'
   const mainAttached = await callRoute(routes, 'attach-main-quote', {
     mainSessionId: MAIN_SESSION_ID,
     quote: 'csc x dx = ln|tan(x/2)| + C',
-    anchor: { flowKind: 'assistant-step', turn: 1, charStart: 29304, charEnd: 29317, messageLength: 29893 },
+    anchor: {
+      nodeKey: 'assistant-step:1:2',
+      flowKind: 'assistant-step',
+      turn: 1,
+      charStart: 29304,
+      charEnd: 29317,
+      messageLength: 29893,
+      before: longBefore,
+      after: longAfter,
+      messageText: longMessageText,
+    },
   })
   assert.equal(mainAttached.status, 200, 'attach-main-quote status')
   assert.equal(mainAttached.body.quoteCount, 1, 'main quote queued as pending')
@@ -272,8 +287,26 @@ async function main() {
   const injectedQuote = firstStep.messages[1]
   assert.equal(injectedQuote.role, 'user', 'quote context is a user message')
   assert.equal(injectedQuote.source.kind, 'dsh-quote-ask', 'quote context is plugin-owned')
-  assert.ok(injectedQuote.content[0].text.indexOf('csc x dx') >= 0, 'quote text reaches the model')
-  assert.ok(injectedQuote.content[0].text.indexOf('29304') >= 0, 'anchor reaches the model')
+  const injectedText = injectedQuote.content[0].text
+  assert.ok(injectedText.indexOf('csc x dx = ln|tan(x/2)| + C') >= 0, 'quote text reaches the model')
+  assert.ok(injectedText.includes('BEFORE_NEAR'), 'the tail of the before context reaches the model')
+  assert.ok(injectedText.includes('AFTER_NEAR'), 'the head of the after context reaches the model')
+  assert.equal(injectedText.includes('BEFORE_FAR'), false, 'the far before context is clipped')
+  assert.equal(injectedText.includes('AFTER_FAR'), false, 'the far after context is clipped')
+  assert.ok(injectedText.includes('…'), 'clipped snippets carry an ellipsis')
+  assert.ok(injectedText.includes('来源: assistant-step · 第 1 轮'), 'the short source line stays')
+  assert.equal(injectedText.includes('FULL_MESSAGE_HEAD'), false, 'the full message text is not sent')
+  assert.equal(injectedText.includes('整条消息原文'), false, 'the full message text is not sent')
+  assert.equal(injectedText.includes('29304'), false, 'character offsets are not sent')
+  assert.equal(injectedText.includes('29317'), false, 'character offsets are not sent')
+  assert.equal(injectedText.includes('29893'), false, 'message length is not sent')
+  assert.equal(injectedText.includes('assistant-step:1:2'), false, 'the node key is not sent')
+  assert.equal(injectedText.includes('消息标识'), false, 'no message identifier block')
+  assert.equal(injectedText.includes('字符偏移'), false, 'no character offset block')
+  assert.equal(injectedText.includes('该消息完整文本'), false, 'no full message text block')
+  assert.equal(injectedText.includes('anchor'), false, 'the footer no longer points at anchor details')
+  assert.ok(injectedText.length < 800, 'the injected payload is much shorter than the stored anchor')
+  assert.ok(injectedText.length < longMessageText.length / 10, 'the injected payload is far shorter than the full message text')
   const afterStepOne = await callRoute(routes, 'main-quotes-list', { mainSessionId: MAIN_SESSION_ID })
   assert.equal(afterStepOne.body.quotes.length, 1, 'quote stays listed for the active turn')
 
@@ -321,6 +354,7 @@ async function main() {
   )
   assert.equal(humanStep.messages.length, 2, 'human turn receives the held quote')
   assert.equal(humanStep.messages[1].source.kind, 'dsh-quote-ask', 'held quote is delivered as plugin context')
+  assert.ok(humanStep.messages[1].content[0].text.includes('没有捕获定位信息'), 'a null anchor gets the short fallback hint')
   assert.equal(hooks.readMainQuoteState(MAIN_SESSION_ID).pending.length, 0, 'human turn consumes the queue')
 
   // A payload without `messages` (or with an empty array) still delivers, because
@@ -392,8 +426,15 @@ async function main() {
   const childInjections = injected.filter((item) => item.sessionId === CHILD_SESSION_ID)
   assert.equal(childInjections.length, 2, 'workspace + quote context injected')
   assert.ok(childInjections[0].message.content[0].text.includes(workspace), 'workspace boundary injected')
-  assert.ok(childInjections[1].message.content[0].text.includes('位置信息由系统提供'), 'anchor instruction injected')
-  assert.ok(childInjections[1].message.content[0].text.includes('被引用的关键片段'), 'quote injected')
+  const sideQuoteText = childInjections[1].message.content[0].text
+  assert.ok(sideQuoteText.includes('紧邻选区的节选前后文'), 'minimal locating context injected')
+  assert.ok(sideQuoteText.includes('被引用的关键片段'), 'quote injected')
+  assert.ok(sideQuoteText.includes('引用前面的原文。'), 'short before context injected')
+  assert.ok(sideQuoteText.includes('引用后面的原文。'), 'short after context injected')
+  assert.equal(sideQuoteText.includes('这是被引用的完整消息文本'), false, 'the full message text is not sent')
+  assert.equal(sideQuoteText.includes('assistant-step:3:1'), false, 'the node key is not sent')
+  assert.equal(sideQuoteText.includes('字符偏移'), false, 'character offsets are not sent')
+  assert.equal(sideQuoteText.includes('消息标识'), false, 'the message identifier is not sent')
   assert.equal(childInjections[1].message.source.kind, 'dsh-quote-ask', 'context source is plugin-owned')
 
   const appended = await callRoute(routes, 'append-quote', { sideChatId, quote: '第二条引用片段' })
