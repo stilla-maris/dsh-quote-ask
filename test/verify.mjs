@@ -30,6 +30,15 @@ const injected = []
 const promptSections = []
 const logs = []
 
+const llmState = { calls: [], chunks: [], fail: false, model: { reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } } }
+
+/** Configure the fake LLM stream for the next title call. */
+function setLlmChunks(chunks) {
+  llmState.calls = []
+  llmState.chunks = chunks
+  llmState.fail = false
+}
+
 function makeRes() {
   return {
     status: 0,
@@ -102,6 +111,29 @@ function makeHostContext() {
       }
       if (service === 'workspaceRegistry') {
         return { async archiveSession() {}, async unarchiveSession() {} }
+      }
+      if (service === 'llm') {
+        return {
+          async prepareCall(config, signal, configure) {
+            const entry = { config }
+            llmState.calls.push(entry)
+            if (llmState.fail) throw new Error('llm unavailable')
+            const controls = { ...config }
+            delete controls.provider
+            delete controls.model
+            entry.controls = typeof configure === 'function' ? configure(controls, llmState.model) : controls
+            entry.callConfig = { ...config, ...entry.controls }
+            return {
+              config: entry.callConfig,
+              stream(options) {
+                entry.options = options
+                return (async function* () {
+                  for (const chunk of llmState.chunks) yield chunk
+                })()
+              },
+            }
+          },
+        }
       }
       return undefined
     },
@@ -186,6 +218,26 @@ async function main() {
   assert.equal(hooks.normalizeSideTitle('A\u001b[31mB\u0007 C'), 'AB C', 'control sequences are cleaned')
   assert.ok(Buffer.byteLength(hooks.normalizeSideTitle('中'.repeat(100)), 'utf8') <= 80, 'title is capped at 80 UTF-8 bytes')
   assert.ok(Buffer.byteLength(hooks.sideChatTitleInput('引用'.repeat(3000), '问题'.repeat(3000), '回答'.repeat(3000)), 'utf8') <= 4096, 'title input is capped at 4096 bytes')
+  const helperEvents = [
+    { seq: 0, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '主对话里很久以前的问题' }] } },
+    { seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '继承回答' }] } } },
+    { seq: 2, type: 'user/message', data: { source: { kind: 'dsh-quote-ask' }, content: [{ type: 'text', text: '注入上下文' }] } },
+    { seq: 3, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '第一问' }] } },
+    { seq: 4, type: 'assistant/message', data: { message: { content: [{ type: 'reasoning', text: '思考过程' }, { type: 'text', text: '第一段回答' }] } } },
+    { seq: 5, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '插话追问' }] } },
+    { seq: 6, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '最终回答' }] } } },
+    { seq: 7, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    { seq: 8, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '第二问' }] } },
+    { seq: 9, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '第二轮回答' }] } } },
+  ]
+  const helperRound = hooks.sideChatRoundOfEvents(helperEvents, 2)
+  assert.equal(helperRound.question, '第一问', 'first own human question only')
+  assert.equal(helperRound.answer, '第一段回答\n\n最终回答', 'assistant text until turn end; reasoning, steering text and round 2 excluded')
+  assert.equal(helperRound.complete, true, 'turn end completes the round')
+  assert.equal(hooks.sideChatRoundOfEvents(helperEvents.slice(0, 5), 2).complete, false, 'no turn end yet: incomplete')
+  assert.equal(hooks.firstQuestionOfEvents(helperEvents, 2), '第一问', 'legacy question helper still works')
+  assert.equal(hooks.buildSideChatTitle([], ''), '', 'no question means no fallback title')
+
   const { ctx, routes, listeners } = makeHostContext()
   host.apply(ctx)
   assert.equal(promptSections.length, 0, 'no system-prompt injection for side chats or main quotes')
@@ -364,6 +416,74 @@ async function main() {
   assert.equal(purposeTitle.body.questionFound, true, 'side-title sees the first question')
   assert.equal(purposeTitle.body.title, '被引用的关键片段相关举例', 'title merges quote topic with the question intent')
   assert.equal(purposeTitle.body.title.indexOf('侧聊'), -1, 'purpose title drops the 侧聊· prefix')
+
+  // 1.2.6 — the title is a model call on the side chat's own route, and only
+  // after the first round's answer has ended (a question alone is not enough).
+  childSession.requestHeader = () => ({ config: { provider: 'deepseek-official', model: 'deepseek-flash' } })
+  const questionOnly = await callRoute(routes, 'side-title', { sideChatId, mode: 'llm' })
+  assert.equal(questionOnly.body.title, '', 'no title before the round completes')
+  assert.equal(questionOnly.body.questionFound, true)
+  assert.equal(questionOnly.body.complete, false)
+  assert.equal(questionOnly.body.source, 'pending')
+  assert.equal(llmState.calls.length, 0, 'a question alone never calls the model')
+  childSession.snapshotEvents = () => [
+    { seq: 3, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '主对话里很久以前的问题' }] } },
+    { seq: 6, type: 'user/message', data: { source: { kind: 'dsh-quote-ask' }, content: [{ type: 'text', text: '[dsh-quote-ask] 本侧聊的文件目录是：D:/x' }] } },
+    { seq: 7, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '举个例子说明一下' }] } },
+    { seq: 8, type: 'assistant/message', data: { message: { content: [{ type: 'reasoning', text: '内部思考' }, { type: 'text', text: '这是第一轮回答。' }] } } },
+    { seq: 9, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  ]
+  setLlmChunks([
+    { type: 'text-delta', index: 0, text: '**getline 输入举例**\n第二行解释' },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ])
+  const llmTitle = await callRoute(routes, 'side-title', { sideChatId, mode: 'llm' })
+  assert.equal(llmTitle.status, 200)
+  assert.equal(llmTitle.body.title, 'getline 输入举例', 'model title parsed: first line, ** stripped')
+  assert.equal(llmTitle.body.source, 'llm')
+  assert.equal(llmState.calls.length, 1, 'one model call; the success path has no deterministic second title')
+  const titled = llmState.calls[0]
+  assert.equal(titled.config.provider, 'deepseek-official', 'route provider from session.requestHeader()')
+  assert.equal(titled.config.model, 'deepseek-flash', 'route model from session.requestHeader()')
+  assert.equal(titled.config.maxTokens, 4096, 'output cap matches the DSH main-title policy')
+  assert.equal(titled.callConfig.reasoningEffort, 'low', 'lowest reasoning effort selected')
+  assert.equal(titled.options.purpose, 'session-title', 'same purpose as DSH title requests')
+  assert.equal(titled.options.sessionId, CHILD_SESSION_ID)
+  assert.equal(titled.options.signal instanceof AbortSignal, true, 'model call receives an abortable signal')
+  assert.ok(titled.options.system.includes('Return only the title on one line'), 'one-line system prompt')
+  assert.ok(titled.options.system.includes('5 words') && titled.options.system.includes('10 CJK characters') && titled.options.system.includes('No code is allowed'), 'same length targets and plain-title style as the DSH main title')
+  const modelInput = titled.options.messages[0].content[0].text
+  assert.ok(modelInput.includes('"question":"举个例子说明一下"'), 'first question is in the input')
+  assert.ok(modelInput.includes('这是第一轮回答'), 'assistant answer is in the input')
+  assert.ok(!modelInput.includes('主对话里很久以前的问题'), 'inherited main history is excluded')
+  assert.ok(!modelInput.includes('内部思考'), 'assistant reasoning is excluded')
+  assert.ok(Buffer.byteLength(modelInput, 'utf8') <= 4096, 'model input stays within 4096 bytes')
+  // Empty / non-stop / failing output falls back to the deterministic builder.
+  setLlmChunks([{ type: 'text-delta', index: 0, text: '  \n ' }, { type: 'finish', reason: { kind: 'stop' } }])
+  const emptyOut = await callRoute(routes, 'side-title', { sideChatId, mode: 'llm' })
+  assert.equal(emptyOut.body.title, '被引用的关键片段相关举例', 'empty model output -> deterministic fallback')
+  assert.equal(emptyOut.body.source, 'fallback')
+  setLlmChunks([{ type: 'text-delta', index: 0, text: '半截' }, { type: 'finish', reason: { kind: 'max-tokens' } }])
+  const cutOut = await callRoute(routes, 'side-title', { sideChatId, mode: 'llm' })
+  assert.equal(cutOut.body.title, '被引用的关键片段相关举例', 'max-tokens is a failure -> fallback')
+  setLlmChunks([])
+  llmState.fail = true
+  const failedOut = await callRoute(routes, 'side-title', { sideChatId, mode: 'llm' })
+  assert.equal(failedOut.body.title, '被引用的关键片段相关举例', 'prepareCall failure -> fallback')
+  llmState.fail = false
+  // Without mode (old callers, migration) the route is deterministic and never calls the model.
+  setLlmChunks([{ type: 'text-delta', index: 0, text: '不该用' }, { type: 'finish', reason: { kind: 'stop' } }])
+  const deterministicOnly = await callRoute(routes, 'side-title', { sideChatId })
+  assert.equal(deterministicOnly.body.title, '被引用的关键片段相关举例', 'no mode = deterministic (migration) path')
+  assert.equal(deterministicOnly.body.source, 'deterministic')
+  assert.equal(llmState.calls.length, 0, 'no mode never calls the model')
+  // No logged session route: skip the model and fall back.
+  childSession.requestHeader = () => undefined
+  setLlmChunks([{ type: 'text-delta', index: 0, text: '不该用' }, { type: 'finish', reason: { kind: 'stop' } }])
+  const noRoute = await callRoute(routes, 'side-title', { sideChatId, mode: 'llm' })
+  assert.equal(noRoute.body.title, '被引用的关键片段相关举例', 'no logged route -> fallback')
+  assert.equal(llmState.calls.length, 0, 'no route never calls the model')
+  childSession.requestHeader = () => ({ config: { provider: 'deepseek-official', model: 'deepseek-flash' } })
 
   const removed = await callRoute(routes, 'remove-quote', { sideChatId, quote: '第二条引用片段' })
   assert.equal(removed.status, 200, 'remove-quote status')
