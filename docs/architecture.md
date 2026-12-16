@@ -55,10 +55,20 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
    `.dsh-quote-ask-conversation` 内生效，不影响主对话。主对话与侧聊共用
    `buildQuoteInjectionText`，所以同一套精简注入对两边都生效。
 
+   继承历史的「以上为继承的历史消息」分隔线（1.2.8）是 DSH 0.3 的 `inherited-history`
+   节点：`session/end-seed` 且 `inherited: true` 的标记渲染成独立 flow item
+   （`data-chat-flow-kind="inherited-history"`），不是聊天消息行。`session/end-seed` 自己
+   不带 turn：切点在已闭合的 turn 之后（常规侧聊 fork）时 location 为 session，
+   `ChatNodeSeat` 的 `turnOf()` 取不到 turn、不输出 `data-chat-turn`，所以旧的按
+   `[data-chat-turn]` 的 `maskInheritedSideChatRows` 选不到它。现在用
+   `.dsh-quote-ask-conversation [data-chat-flow-kind="inherited-history"]{display:none !important}`
+   隐藏整个 flow item（只作用侧聊容器内，主对话的同名分隔线不受影响）。
+
 5. **界面**
    右侧栏 tab 的 body 内再放一个 `SessionProvider`（fork 子 session），渲染共享的
    `conversation.content` factory；输入框、流式回答、工具卡片都复用官方实现。
    客户端按 `data-chat-flow-key`/`data-chat-turn` 隐藏 fork 继承来的历史行（纯视觉），
+   并按 `data-chat-flow-kind="inherited-history"` 隐藏继承历史分隔线（1.2.8），
    隐藏「加载更早」，并把右键菜单限制为只追加到当前侧聊（不能侧聊里再开侧聊）。
 
 6. **侧聊标题（标签页与会话名分开）**

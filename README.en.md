@@ -63,7 +63,8 @@ and the exact excerpt you selected.
   conversation history and reuses the provider prefix cache. The write boundary
   and quotes are appended after the fork prefix as hidden model-only context
   messages — no `system prompt` injection, no `context.md` — and the inherited
-  history is never rendered in the side-chat UI.
+  history — including DSH 0.3's inherited-history divider — is never rendered in
+  the side-chat UI (1.2.8).
 - **Quote chip in the composer**: view, append, and delete individual quotes;
   the panel adapts to fullscreen and window resizing.
 - **Deletion is real**: removing a quote updates the marker and the pending list

@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The project follows
 [Semantic Versioning](https://semver.org/) while DSH itself is pre-1.0.
 
+## [1.2.8] - 2026-12-16
+
+### Fixed
+
+- Side chats no longer show DSH 0.3's inherited-history divider（「以上为继承的历史消息」）. DSH renders the `inherited-history` conversation node — the `session/end-seed` marker with `inherited: true` — as its own flow item (`data-chat-flow-kind="inherited-history"`). A new rule, `.dsh-quote-ask-conversation [data-chat-flow-kind="inherited-history"]{display:none !important}`, sits beside the context-row rule and hides the whole flow item, scoped to the side-chat conversation only; the main conversation's divider is untouched. The older `[data-chat-turn]` row mask could not cover it: the marker carries no turn of its own, so at an ordinary closed-turn cut its location is session-level and `data-chat-turn` is absent.
+- Change size: **net +28 lines**, measured against the 1.2.7 working tree with docs and tests included.
+
 ## [1.2.7] - 2026-12-16
 
 ### Changed

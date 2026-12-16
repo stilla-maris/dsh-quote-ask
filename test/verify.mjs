@@ -1002,6 +1002,12 @@ async function main() {
   assert.ok(clientSource.includes('.dsh-quote-ask-conversation [data-chat-flow-kind="context"]{display:none !important}'), 'context-injection rows are hidden by flow kind')
   assert.equal(clientSource.includes('[data-context-injection-body]{display:none'), false, 'the old body-only hide rule is gone')
   assert.equal(clientSource.includes('div:has(> [data-context-injection-body])'), false, 'the old parent :has rule is gone')
+  // 1.2.8 — DSH 0.3's inherited-history divider (`session/end-seed` marker,
+  // inherited: true) is its own flow item; hide the whole item inside our tab.
+  assert.ok(clientSource.includes('.dsh-quote-ask-conversation [data-chat-flow-kind="inherited-history"]{display:none !important}'), 'inherited-history divider is hidden by flow kind')
+  assert.equal((clientSource.match(/\[data-chat-flow-kind="inherited-history"\]/g) ?? []).length, 1, 'the inherited-history selector has one scoped site')
+  assert.ok(clientSource.includes('.dsh-quote-ask-inherited-row{display:none !important}'), 'the old turn-based row mask still applies')
+  assert.ok(clientSource.includes("querySelectorAll('[data-chat-turn]')"), 'the old turn-based row mask is untouched')
   assert.equal((clientSource.match(/sessions\.fork\(/g) ?? []).length, 1, 'exactly one sessions.fork call site')
   assert.ok(clientSource.includes("sessions.fork({ sessionId: mainSessionId, origin: 'side' })"), 'the only fork call passes origin side')
   assert.equal(createCalls.length, 0, 'openSideChat never creates a blank session')

@@ -53,4 +53,4 @@ DSH Desktop 插件。主对话里选中文字 → 右键 →「在侧边聊天�
 
 ## 发布
 
-GitHub `stilla-maris/dsh-quote-ask`；线上最新 v1.0.0，本地 1.2.7 未发布（1.2.1 起适配 DSH 0.3.0-rc.1）。流程见 `RELEASING.md`。
+GitHub `stilla-maris/dsh-quote-ask`；线上最新 v1.0.0，本地 1.2.8 未发布（1.2.1 起适配 DSH 0.3.0-rc.1）。流程见 `RELEASING.md`。
