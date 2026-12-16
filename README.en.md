@@ -1,6 +1,6 @@
 # Quote Ask · dsh-quote-ask
 
-> **Since 1.2.0**: side chats are forks of the main conversation, so the provider prefix cache is reused; their output folder is `side_chat/<id>/` under the main workspace. Quotes are appended as compact context messages — the quoted text plus a minimal locating snippet — after the fork prefix; the full anchor stays Host-side. No `system prompt`, no `context.md`. Closing a side chat deletes that folder and the child session artifacts; old 1.1 side chats are cleaned up.
+> **Since 1.2.0**: side chats are forks of the main conversation, so the provider prefix cache is reused. **Since 1.2.9 a side chat is read-only**: the Host pins its session to sandbox `read-only` + approval policy `never`, so it cannot write files or request a sandbox escalation; the legacy `side_chat/<id>/` folder is still created and cleaned but no longer receives output. Quotes are appended as compact context messages — the quoted text plus a minimal locating snippet — after the fork prefix; the full anchor stays Host-side. No `system prompt`, no `context.md`. Closing a side chat deletes that folder and the child session artifacts; old 1.1 side chats are cleaned up.
 
 > Quote Ask (引问) for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Desktop.
 > Select text in the main conversation → right-click → attach it to the next main-chat question or ask a temporary side chat that **sees the main conversation context** but **shows no inherited history**. Close its tab and every side-chat artifact is deleted.
@@ -60,11 +60,21 @@ and the exact excerpt you selected.
   characters immediately before and after the selection — no offsets, node key
   or full message text. Repeated words are still pinned by that snippet.
 - **Side chats are forks of the main conversation**: the model inherits the main
-  conversation history and reuses the provider prefix cache. The write boundary
-  and quotes are appended after the fork prefix as hidden model-only context
-  messages — no `system prompt` injection, no `context.md` — and the inherited
-  history — including DSH 0.3's inherited-history divider — is never rendered in
-  the side-chat UI (1.2.8).
+  conversation history and reuses the provider prefix cache. The read-only
+  boundary and quotes are appended after the fork prefix as hidden model-only
+  context messages — no `system prompt` injection, no `context.md` — and the
+  inherited history — including DSH 0.3's inherited-history divider — is never
+  rendered in the side-chat UI (1.2.8).
+- **Read-only side chats (1.2.9)**: when a fork is bound the Host locks its
+  session to sandbox `read-only` + approval policy `never`; a
+  `sandbox_permissions` escalation is rejected deterministically and
+  `/permission` changes are pulled back to read-only. Old open side chats are
+  locked at startup or when their agent resumes, while the main conversation
+  keeps its own permission mode. The composer permission picker is hidden in
+  side chats only, and the boundary message now tells the model it is
+  read-only: read and view files, never create/modify/delete/move them and never
+  request a sandbox escalation. The legacy `side_chat/<id>/` folder is still
+  created/cleaned but no longer receives output.
 - **Quote chip in the composer**: view, append, and delete individual quotes;
   the panel adapts to fullscreen and window resizing.
 - **Deletion is real**: removing a quote updates the marker and the pending list
@@ -154,7 +164,7 @@ Then fully quit and relaunch DSH. Your main conversations are untouched.
 ## Data & privacy
 
 Quotes (the excerpt plus at most 80 characters of before/after context) and the
-write boundary are appended locally as hidden context user messages after the
+read-only boundary are appended locally as hidden context user messages after the
 fork prefix (no `context.md`, no system-prompt injection), so the model inherits
 the main conversation exactly as a normal forked DSH conversation would. Its
 only extra request is the side-chat title call: after
@@ -164,7 +174,13 @@ provider/model. There is no telemetry. On close it deletes the `side_chat/<id>/`
 folder, plugin marker/journal, the child session log, projection cache, spill
 data, browser draft, and the cleanup proof. Open
 side chats survive a DSH restart and are removed only when their tab is closed.
-The main conversation and main workspace are never modified. See
+The main conversation and main workspace are never modified. Side-chat
+sessions are pinned to sandbox `read-only` + approval `never` (1.2.9); the
+permission picker is hidden in side chats only and the main conversation's
+permission mode is untouched. `/permission` changes in a side chat are pulled
+back to read-only (the command may briefly report success). Old side-chat
+histories keep the write-boundary message injected before 1.2.9; the enforced
+system policy and lock override it. See
 [docs/cleanup-and-compatibility.md](docs/cleanup-and-compatibility.md) for the
 exact list and crash-recovery behavior.
 

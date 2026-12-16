@@ -8,7 +8,7 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
 
 | 文件 | 运行环境 | 职责 |
 |---|---|---|
-| `lib/index.js` | DSH 宿主 | 准备 `side_chat/<id>/` 与 marker、绑定 fork 子会话、注入写入边界与引用、注册 HTTP 路由、清理侧聊产物、启动清扫 |
+| `lib/index.js` | DSH 宿主 | 准备 `side_chat/<id>/` 与 marker、绑定 fork 子会话并锁定只读、注入只读边界与引用、注册 HTTP 路由、清理侧聊产物、启动清扫 |
 | `lib/client/index.js` | DSH 渲染进程 | 右侧栏 tab、fork 子会话渲染、隐藏继承历史、引用 chip、选中文字右键菜单、侧聊标题（模型生成）、顶部标签栏滚动条、关闭标签页 |
 
 `cordis.patch.yml` 只插入一条 Host row，并把这个 row 限制在 `profileContext.name === 'desktop'` 时启用；Web profile 即使误装也不会挂载。
@@ -24,22 +24,26 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
 2. **准备侧聊** `POST /dsh-quote-ask/prepare`
    宿主在主对话 cwd 下创建 `<main cwd>/side_chat/<sideChatId>/`，并在
    `$DSH_HOME/quote-ask/<sideChatId>/marker.json` 写入 marker（主对话 id、quotes、anchor、
-   `fork: true`、状态 `prepared`）。此目录就是模型被要求写入的唯一目录，但它是提示词层面的
-   “软隔离”，不是文件系统硬边界。
+   `fork: true`、状态 `prepared`）。1.2.9 起侧聊是只读的，这个目录不再是写入目标：目录仍按
+   原机制创建、随关闭清理（也兼容旧侧聊的清理路径），但模型收到的边界提示是「仅可查看」，
+   不再被要求写文件。
 
 3. **fork 主对话（`origin: 'side'`）**
    客户端调用 `scope.sessions.fork({ sessionId: mainSessionId, origin: 'side' })`，得到子 session id；
-   随后 `POST /bind` 写入 marker。fork 子会话的 **cwd 保持主工作区**（这样前缀缓存可复用），
-   `side_chat/<id>/` 只是输出目录，不是 cwd。`origin: 'side'` 让 DSH 的 workspace tree 把侧聊从
+   随后 `POST /bind` 写入 marker。fork 子会话的 **cwd 保持主工作区**（这样前缀缓存可复用）；
+   `side_chat/<id>/` 仍会创建、清理，但不再是输出目录，也不是 cwd。`origin: 'side'` 让 DSH 的 workspace tree 把侧聊从
    左侧列表和搜索里隐藏，并让主视图的当前会话行回溯到父对话；它只影响可见性，会话、目录、
    marker 和标签页都还在，关闭标签页仍走原来的清理。1.2.5 之前建的侧聊没有 `origin`，仍会
    出现在左侧列表（不迁移：DSH 没有公开接口改 session header）。
 
 4. **绑定与注入**
    宿主等待子 agent 就绪（最多 3 秒），比较主/子 agent 的 model（不一致会让前缀缓存失效，
-   直接拒绝绑定），然后用 `agent.inject({ role: 'user', source: { kind: 'dsh-quote-ask' } })`
+   直接拒绝绑定），接着把子 session 锁为只读（见下文「侧聊只读锁定」），然后用
+   `agent.inject({ role: 'user', source: { kind: 'dsh-quote-ask' } })`
    在 **fork 前缀之后** 追加两条隐藏上下文消息：
-   - 写入边界：所有新文件、修改、草稿、成品都写到 `side_chat/<sideChatId>/`
+   - 只读边界（1.2.9）：本侧聊是「仅可查看」（read-only）权限，可以查看、读取文件，不能
+     新建、修改、删除或移动文件；不要尝试写文件，也不要申请 sandbox 升级；这个侧聊不会
+     产生文件输出。
    - 引用原文 + 最小定位上下文（1.2.7）：`item.text` 原样给出；可选一行来源（`flowKind` +
      `turn`），以及紧邻选区的前/后文节选，各最多 80 个字符（before 取靠近选区的尾部、after
      取靠近选区的开头，截断加 `…`）。`anchor` 仍完整记录在 marker / 主对话状态文件里
@@ -64,12 +68,33 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
    `.dsh-quote-ask-conversation [data-chat-flow-kind="inherited-history"]{display:none !important}`
    隐藏整个 flow item（只作用侧聊容器内，主对话的同名分隔线不受影响）。
 
+   **侧聊只读锁定（1.2.9）**
+   侧聊不是写文件的场所。绑定 fork 之后、注入任何上下文之前，宿主对子 session 调用 DSH 的
+   `permissionPresets.set(session, 'read-only')`（在日志里写入 `permission/preset=read-only` 与
+   `sandbox/mode=read-only`），再写入 `approval/policy=never`。`never` 是必须的：read-only 下
+   模型仍可在写工具调用里带 `sandbox_permissions` + `justification` 申请同轮升级，经
+   `approval/request` 弹审批（read-only 预设自带的 approval 是 `ask`）；而
+   `ApprovalService.decide()` 对 `never` 在 waterfall 分发前就返回 `'rejected'`，所以侧聊里
+   的升级请求拿不到任何审批通道。绑定锁不上时 bind 失败（fail closed）。锁定后
+   `permissionPresets.current()` 会报 `'custom'`（read-only 预设要求 approval=ask，而侧聊固定
+   never）；读这个投影的只有权限选择器，而它在侧聊里已隐藏，主对话不受影响。
+   宿主还监听 `session/event` 的 `permission/preset`、`sandbox/mode`、`approval/policy`：侧聊被
+   `/permission` 等方式改走后，在微任务里重新锁定（DSH 不允许在 session/event 发布期间重入
+   append，所以不能同步写回）；重入标志与排队标志避免自激和重复。启动时
+   `lockOpenSideChats()` 扫 marker 锁定已存活的旧 open 侧聊；`agent/created` 在懒加载恢复
+   侧聊 agent 时再锁一次；`agent/pre-step` 在每一步前验证锁定，锁不上就 reject 这一步。
+   主对话永远不匹配侧聊 marker，权限不受影响。`side_chat/<id>/` 目录仍由 prepare 创建并按
+   原机制清理，但不再要求模型写入。
+
 5. **界面**
    右侧栏 tab 的 body 内再放一个 `SessionProvider`（fork 子 session），渲染共享的
    `conversation.content` factory；输入框、流式回答、工具卡片都复用官方实现。
    客户端按 `data-chat-flow-key`/`data-chat-turn` 隐藏 fork 继承来的历史行（纯视觉），
    并按 `data-chat-flow-kind="inherited-history"` 隐藏继承历史分隔线（1.2.8），
    隐藏「加载更早」，并把右键菜单限制为只追加到当前侧聊（不能侧聊里再开侧聊）。
+   输入框里的权限预设按钮（DSH 的 `conversation.input.permission` 槽）按本地化 aria-label
+   前缀在 `.dsh-quote-ask-conversation` 内隐藏（zh/en/ja/es/fr/de/ru/pt 八种文案），主对话的
+   权限按钮保留；这是视觉隐藏，真正的边界是上面的宿主锁定。
 
 6. **侧聊标题（标签页与会话名分开）**
    - **右侧栏标签页**（侧聊面板上方的标题）显示**不带 `侧聊·` 前缀**的标题：新侧聊默认显示主对话标题；
@@ -113,6 +138,8 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
 9. **重启**
    `open` 状态的 fork 侧聊 **跨重启保留**（标题、引用、tab 一起恢复）；宿主只在用户关闭
    tab 时清理。启动清扫只处理 `prepared`/`closing` 残留、旧版 markerless 目录和 v1.1 侧聊。
+   1.2.9 起，旧 open 侧聊的 session 若已在运行，`lockOpenSideChats()` 在启动时直接锁为只读；
+   懒加载的会在 `agent/created` 时锁定（旧历史里已有的旧写入提示不能改，权限由新策略覆盖）。
    「添加至对话」的 `pending` 也跨重启保留（1.2.7）：启动与退出时 `normalizeMainQuoteStore()`
    逐文件只留归一化后的 `pending`，`active` 清空、`turnActive` 置 false，空状态删文件。
 
@@ -206,8 +233,12 @@ files/terminal/browser 三条 + 本插件这条（order 40）共四条，默认�
 - `sessions.retain(..., { facets: { conversation: true } })`：side chat 的 retain 带 `facets: { conversation: true }`（DSH 0.2.2-rc.3 起必须，否则不进行 Conversation 组装、侧聊 tab 白屏）
 - `sessions.retain` + 快照 `running` / `subscribe`（浏览器侧）：等首轮回答结束再要标题（1.2.6）
 - `ctx.llm.prepareCall` / `call.stream`（宿主侧）：首轮结束后的侧聊标题模型调用（1.2.6；route 取这条侧聊自己的 `requestHeader()`，`purpose: 'session-title'`）
-- `agent.inject`（宿主侧）：侧聊写入边界与侧聊引用注入
-- `agent/pre-step`（宿主侧）：主对话引用的投递（追加到本次请求的 `messages`）
+- `permissionPresets.set(session, 'read-only')` / `sandboxPolicy.overrideOf(session)` / `approval.overrideOf(session)`（宿主侧，1.2.9）：侧聊只读锁定与验证；`set` 写 `permission/preset=read-only` + `sandbox/mode=read-only`，随后直接 append `approval/policy=never`（DSH 的 `ApprovalService.decide()` 对 `never` 在 waterfall 分发前返回 `'rejected'`，`sandbox_permissions` 升级因此无法弹审批）
+- `agent/created`（宿主侧，1.2.9）：懒加载恢复的旧侧聊 agent 出现时锁为只读
+- `session/event`（宿主侧，1.2.9）：`permission/preset` / `sandbox/mode` / `approval/policy` → 微任务里重新锁定（DSH 禁止在事件发布期间重入 append）
+- `agent.inject`（宿主侧）：侧聊只读边界与侧聊引用注入
+- `agent/pre-step`（宿主侧）：主对话引用的投递（追加到本次请求的 `messages`）；侧聊只读 fail-closed 门（锁不上就 `reject` 这一步，1.2.9）
+- `conversation.input.permission`（客户端 CSS，1.2.9）：在 `.dsh-quote-ask-conversation` 内按权限按钮的本地化 aria-label 前缀隐藏（主对话的按钮保留）
 - `ctx.webServer.register`：宿主路由（不带 `auth` 时默认 `required`，由 DSH 的接入层判定身份）
 
 ## 为什么没有构建步骤
@@ -216,7 +247,7 @@ files/terminal/browser 三条 + 本插件这条（order 40）共四条，默认�
 
 ## 测试
 
-`test/verify.mjs` 不依赖运行中的 DSH：它把 `DSH_HOME` 指向临时目录，mock 掉宿主 ctx、HTTP request/response、DSH client module loader 和 DOM，然后真实 import 两个半区并跑完整契约。适合在 CI 和提交前跑：
+`test/verify.mjs` 不依赖运行中的 DSH：它把 `DSH_HOME` 指向临时目录，mock 掉宿主 ctx（含 `permissionPresets` / `sandboxPolicy` / `approval` 三个权限服务及可重入检查）、HTTP request/response、DSH client module loader 和 DOM，然后真实 import 两个半区并跑完整契约。1.2.9 的用例覆盖：bind 后子会话日志与状态为只读 + never、主对话 `/permission` 不受影响、`/permission` 与裸 `sandbox/mode` 事件被微任务拉回、旧侧聊启动/懒恢复锁定、锁不上时 `agent/pre-step` reject、只读提示文案、权限按钮隐藏选择器。适合在 CI 和提交前跑：
 
 ```bash
 node test/verify.mjs

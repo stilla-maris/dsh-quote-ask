@@ -1,7 +1,7 @@
 # 清理与兼容性说明
 
 > 面向使用者和二次开发者：关闭侧聊到底删了什么、为什么没走 archive、会和哪些插件产生交集。
-> 本文件描述 **1.2.0（fork 侧聊）** 的实际行为；删除路径都以 `lib/index.js` 为准。
+> 本文件描述 **1.2.9（fork 侧聊 + 只读锁定）** 的实际行为；删除路径都以 `lib/index.js` 为准。
 
 ## 一、关闭侧聊时删除什么
 
@@ -13,7 +13,7 @@
 
 | 产物 | 位置 |
 |---|---|
-| 侧聊输出目录（模型被要求写入的目录及其中文件） | `<主对话 cwd>/side_chat/<sideChatId>/` |
+| 侧聊输出目录（1.2.9 起侧聊只读、不再写入；该目录仍由 prepare 创建并随关闭删除，也兼容旧版遗留文件） | `<主对话 cwd>/side_chat/<sideChatId>/` |
 | 插件私有目录（marker、journal 凭证） | `$DSH_HOME/quote-ask/<sideChatId>/` |
 | fork 子会话日志 | `$DSH_HOME/sessions/--<主工作区 projectKey>--/<sessionId>/`；bucket 为空时一并 rmdir |
 | projection cache | `$DSH_HOME/storages/session_projcache/sessions/<sessionId>.json` |
@@ -50,15 +50,20 @@
   由 sweep 或客户端完成清理；期间不会有聊天内容残留。
 - 清理无法证明会话归属（例如缓存和日志都已被外部删除）：宿主会保留 journal 并重试，而不是冒险
   删除；这是防止误删主对话/其他会话的安全边界。
-- 模型如果把文件写到了 `side_chat/<sideChatId>/` 之外，插件只能删除自己证明归属的产物，
-  不会去猜哪些外部文件是侧聊写的——提示词是软边界，删除同样是保守的。
+- 1.2.9 起侧聊被宿主锁定为「仅可查看」：子 session 沙箱 `read-only` + 审批策略 `never`，
+  `sandbox_permissions` 升级被 DSH 的 `ApprovalService` 直接 `rejected`，`/permission` 的改动
+  也会被拉回只读。侧聊不再产生文件输出；旧版本留在 `side_chat/<sideChatId>/` 的文件仍随关闭
+  清理。若在 `side_chat/<sideChatId>/` 之外还有旧版遗留文件，插件只能删除自己证明归属的产物，
+  不会去猜哪些外部文件是侧聊写的——删除始终是保守的。
 
 ### DSH 退出 / 重启
 
 fork 侧聊**跨重启保留**：
 
 - `open` 状态的 fork 侧聊在完全退出/重启 DSH 后仍会恢复：右侧栏 tab、标题、引用、marker 一起回来；
-  Host 销毁阶段不会删它们，启动 sweep 也会跳过 `open` 的 fork 侧聊。
+  Host 销毁阶段不会删它们，启动 sweep 也会跳过 `open` 的 fork 侧聊。1.2.9 起，旧 open 侧聊在
+  启动时（session 已存活）或 `agent/created` 懒恢复时被重新锁为只读 + never；这一步只 append
+  权限事件，不改 marker / 历史消息。
 - 只有当你关掉标签页时才会清理该侧聊（见上表）。
 - 启动 sweep 负责的是另一类残留：`prepared`（fork 了但没绑定成功）、`closing`、没有 marker 的
   旧目录、以及 v1.1 的空白会话侧聊（旧实现不再维护，首次启动即清理）。
@@ -103,7 +108,7 @@ marker、右侧栏 tab 都还在；关闭标签页仍走原有 cleanup。
 | 浮层 | `dsh-quote-ask.selection-menu`、引用面板、顶部标签栏滚动条 |
 | 模型上下文 | `agent.inject` 的隐藏上下文 user 消息（`source.kind = 'dsh-quote-ask'`），不用 system prompt |
 | localStorage | `dsh-quote-ask.*` |
-| CSS | `.dsh-quote-ask-*` + 仅限 `.dsh-quote-ask-conversation` 的 `[data-chat-flow-kind="context"]` 整行隐藏 + 仅针对自己 session id 的行隐藏规则 |
+| CSS | `.dsh-quote-ask-*` + 仅限 `.dsh-quote-ask-conversation` 的 `[data-chat-flow-kind="context"]` / `[data-chat-flow-kind="inherited-history"]` 整行隐藏 + 权限按钮（`conversation.input.permission`，按本地化 `aria-label` 前缀）隐藏 + 仅针对自己 session id 的行隐藏规则 |
 
 ### 现实中的交集
 
@@ -114,13 +119,29 @@ marker、右侧栏 tab 都还在；关闭标签页仍走原有 cleanup。
   不影响其他会话。
 - **DSH 大版本升级**：`package.json` 的 `engines.dsh` 是 `>=0.3.0-rc.1 <0.5.0-0`。0.2.x 不再支持
   （1.2.2 起路由鉴权交给框架，需要 0.3+）；0.4.x 已声明在范围内但未逐版验证；0.5 及以上（含
-  预览版）会让插件拒绝加载（功能消失但不会拖垮 DSH），需要重新适配。
+  预览版）会让插件拒绝加载（功能消失但不会拖垮 DSH），需要重新适配。1.2.9 的只读锁使用 DSH
+  0.3 的 `permissionPresets.set` / `sandboxPolicy.overrideOf` / `approval.overrideOf` 与
+  `approval/policy`、`permission/preset`、`sandbox/mode` 事件（在 0.3.0-rc.3 上核对）；这些
+  服务或事件改名时锁会失败：新侧聊 bind 直接失败（fail closed），恢复的旧侧聊由
+  `agent/pre-step` 拒绝该步。客户端隐藏权限按钮依赖权限按钮的 `aria-label` 文案前缀，文案
+  改动只会让按钮重新露出，不会放宽宿主只读锁。
+- **权限投影显示**：锁定后的侧聊由 `read-only` + `never` 组成，不是任何预设组合，
+  `permissionPresets.current()` 返回 `custom`；侧聊内权限选择器已隐藏，不影响主对话。
+- **另一个也改权限的插件**：若它直接向侧聊 session 写权限事件，1.2.9 的监听会在微任务里把它
+  拉回只读 + never；主对话不受影响。
 
 ## 四、安全边界
 
 - 删除函数按 uuid 白名单 + 路径包含关系 + marker/journal/会话归属证明执行。
 - 主对话与主工作区不会被写入或删除；侧聊只删自己的 `side_chat/<sideChatId>/` 与它证明归属的
   session 产物，绝不触碰主对话的会话文件。
+- 侧聊只读是宿主强制的：绑定即写 `permission/preset=read-only`、`sandbox/mode=read-only`、
+  `approval/policy=never`；`sandbox_permissions` 升级在 `ApprovalService.request` 里对 `never`
+  直接返回 `rejected`（不弹审批）；`/permission` 对侧聊的改动会被 `session/event` 监听拉回；
+  旧侧聊在启动或恢复时同样锁定；锁不上时新侧聊 bind 失败、旧侧聊的 `agent/pre-step` 被 reject。
+  主对话的权限设置始终不受影响。
+- 1.2.9 之前打开的旧侧聊，历史里旧的「写入目录」提示文本仍在（日志只追加、不改历史）；
+  实际权限由只读系统策略与上述锁定覆盖，新侧聊收到的是新的只读提示。
 - 插件的注入内容是隐藏上下文 user 消息，不改 system prompt、不改缓存前缀。
 - 除侧聊标题那一次模型调用（首轮回答结束后经该侧聊的 provider/model 发出）外，插件不发起网络请求；其余模型请求由 DSH 自身发出。
 - 所有宿主代码在 `lib/index.js`，浏览器代码在 `lib/client/index.js`，可审计。

@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. The project follows
 [Semantic Versioning](https://semver.org/) while DSH itself is pre-1.0.
 
+## [1.2.9] - 2026-12-16
+
+### Changed
+
+- Side chats are now read-only（仅可查看）. `bindSideChat` pins the forked child session to sandbox `read-only` + approval policy `never` — `permissionPresets.set(session, 'read-only')` records `permission/preset=read-only` and `sandbox/mode=read-only`, then `approval/policy=never` is appended — before any context is injected or any question can be sent. `never` closes the escalation path: under read-only DSH lets a write tool call request a one-shot `sandbox_permissions` escalation through `approval/request` (the read-only preset bundles approval=ask), while `ApprovalService.decide()` returns `'rejected'` for `never` before any waterfall answerer or prompt runs, so a side chat cannot widen its sandbox. If the lock cannot be applied, bind fails closed.
+- Old open fork side chats are locked too. `lockOpenSideChats()` runs with the startup sweep (and the delayed sweep) and locks any open marker whose session is already live; an `agent/created` listener locks lazily resumed ones. A `session/event` watcher on `permission/preset`, `sandbox/mode` and `approval/policy` re-applies the lock from a microtask — DSH forbids appending re-entrantly while a session event is being published, and in-flight/queued flags collapse the three events of one `/permission` switch into one pass — so `/permission` in a side chat is pulled back. `agent/pre-step` verifies the lock before every side-chat step and rejects the step when it cannot be applied. The main conversation never matches a side-chat marker and keeps its own permission mode. A locked side chat's permission projection reports `custom` (read-only + never is not a preset bundle); the only reader is the permission picker, which is hidden in side chats.
+- The composer's permission preset picker (`conversation.input.permission`) is hidden inside `.dsh-quote-ask-conversation` only, by its localized `aria-label` prefix (zh / en / ja / es / fr / de / ru / pt); the main conversation's picker stays. This is visual only — the Host lock is the boundary.
+- The hidden side-chat boundary message is now a read-only notice: the model may view/read files but cannot create, modify, delete or move them, and is told not to try writing or request a sandbox escalation. The old “write everything under `side_chat/<id>/`” instruction is gone; the `side_chat/<id>/` folder is still created and cleaned by the existing machinery but is no longer a write target. Old side chats keep the previously injected write-boundary text in their history; the enforced read-only policy and lock cover them.
+- Change size: **net +551 lines**, measured against the 1.2.8 working tree with docs and tests included (eight consecutive commits, each ≤ 120: +73 test harness, +108 bind lock + prompt, +65 old-side-chat lock, +74 lock tests, +65 `/permission` revert + pre-step gate, +57 revert/gate tests, +31 permission-picker CSS + tests, +78 docs and release notes).
 ## [1.2.8] - 2026-12-16
 
 ### Fixed
