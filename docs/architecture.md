@@ -19,7 +19,7 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
    客户端从选区读取 DOM 锚点：
    - `[data-chat-flow]` 消息行 / `data-chat-node-key` / `data-chat-turn`
    - 用 `Range` 计算选中文字在该消息 `textContent` 中的字符偏移
-   - 前后各 600 字、整条消息文本（上限 12k 字符）
+   - 前后各 600 字、整条消息文本（上限 12k 字符）——这些事实保存在 anchor 里；发给模型的是精简后的文本（见第 4 步）
 
 2. **准备侧聊** `POST /dsh-quote-ask/prepare`
    宿主在主对话 cwd 下创建 `<main cwd>/side_chat/<sideChatId>/`，并在
@@ -40,11 +40,20 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
    直接拒绝绑定），然后用 `agent.inject({ role: 'user', source: { kind: 'dsh-quote-ask' } })`
    在 **fork 前缀之后** 追加两条隐藏上下文消息：
    - 写入边界：所有新文件、修改、草稿、成品都写到 `side_chat/<sideChatId>/`
-   - 引用与完整 anchor（`nodeKey`/`turn`/`charStart`/`charEnd`/前后文/整条消息文本），
-     并明确要求模型不要反问“具体在哪”
+   - 引用原文 + 最小定位上下文（1.2.7）：`item.text` 原样给出；可选一行来源（`flowKind` +
+     `turn`），以及紧邻选区的前/后文节选，各最多 80 个字符（before 取靠近选区的尾部、after
+     取靠近选区的开头，截断加 `…`）。`anchor` 仍完整记录在 marker / 主对话状态文件里
+     （`nodeKey`/`flowKey`/`charStart`/`charEnd`/`messageLength`/前后文/整条消息原文
+     12k），但**不再发给模型**：字符偏移、消息标识、整条消息原文都不进入注入文本。末尾只
+     请模型按引用原文理解、不要反问“具体在哪”。
 
    没有 `context.md`，没有 `system prompt` section，主对话 prompt 完全不变。这些注入行
-   在界面里按 `[data-context-injection-body]` 隐藏，所以侧聊看起来仍是空白的。
+   在界面里按 0.3 的流项整行隐藏：`.dsh-quote-ask-conversation [data-chat-flow-kind="context"]`。
+   原因：0.3 的 `ContextInjectionRow` 默认折叠，`[data-context-injection-body]` 只在展开时
+   才渲染，旧的两条 body 规则（以及 `div:has(> ...)`）折叠时匹配不到；按 flow item 根上的
+   `data-chat-flow-kind="context"` 隐藏整行，折叠与展开都不会露出标题行。规则只在
+   `.dsh-quote-ask-conversation` 内生效，不影响主对话。主对话与侧聊共用
+   `buildQuoteInjectionText`，所以同一套精简注入对两边都生效。
 
 5. **界面**
    右侧栏 tab 的 body 内再放一个 `SessionProvider`（fork 子 session），渲染共享的
@@ -94,6 +103,8 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
 9. **重启**
    `open` 状态的 fork 侧聊 **跨重启保留**（标题、引用、tab 一起恢复）；宿主只在用户关闭
    tab 时清理。启动清扫只处理 `prepared`/`closing` 残留、旧版 markerless 目录和 v1.1 侧聊。
+   「添加至对话」的 `pending` 也跨重启保留（1.2.7）：启动与退出时 `normalizeMainQuoteStore()`
+   逐文件只留归一化后的 `pending`，`active` 清空、`turnActive` 置 false，空状态删文件。
 
 ## 顶部标签栏滚动条
 
@@ -125,6 +136,8 @@ fire-and-forget 通知，等到前端观察到 `running` 再 POST 回来，队�
 2. 下一轮的第一个 step，宿主 `agent/pre-step` 命中：把 `buildQuoteInjectionText(pending)`
    作为一条 `source.kind = 'dsh-quote-ask'` 的 user 消息追加到本次请求的 `messages`；
 3. 追加成功之后才把 `pending` 搬进 `active`；`turn/end`（或 agent 空闲兜底）清 `active`。
+   `agent/status` 的空闲兜底在 1.2.7 同时接受 DSH 0.3 的字符串 `'idle'` 和旧 boolean
+   `false`；`'running'` 等其他值直接返回（不再因 `status !== false` 恒真而永不触发）。
 
 `agent/pre-step` 是 DSH 自己给 `time-context` / `agent-instructions` 注入每轮上下文的
 钩子，`decision.messages` 就是这次 provider 请求要发的消息，所以引用必然与本轮问题
@@ -136,6 +149,15 @@ fire-and-forget 通知，等到前端观察到 `running` 再 POST 回来，队�
 还有一个守卫：**只有携带真人提问（`source.kind === 'user'`）的 step 才能消费 pending**。
 否则「附加了引用、还没发问」的间隙里若有后台唤醒（定时任务、子代理回执、goal 续轮）开了一轮，
 引用会被那一轮吃掉，用户真正的问题反而没有引用。被唤醒轮跳过后，引用留到下一次真人提问。
+
+- 1.2.7：`pending` 持久留盘。启动与退出不再删除 `main-quotes/`，改为 `normalizeMainQuoteStore()`
+  逐文件归一化：只保留 `pending`（normalized），`active` 置空、`turnActive` 置 false，`pending`
+  为空则删文件。上一轮已消费的 `active` 不会在重启后重新投递；下一次真人提问的 `pre-step`
+  仍照常消费 `pending`。
+- 1.2.7：注入文本瘦身——`buildQuoteInjectionText` 只给引用原文 + 一行来源 + 前后各 ≤80 字
+  的节选（before 取尾部、after 取开头，截断加 `…`），不再给 `anchor.messageText`、字符
+  偏移、`nodeKey`/`flowKey` 或完整前后文。主对话引用与侧聊引用共用它，两边同时生效；
+  anchor 的存储不变。
 
 ## 路由鉴权（1.2.2 修复）
 

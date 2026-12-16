@@ -64,8 +64,11 @@ fork 侧聊**跨重启保留**：
   旧目录、以及 v1.1 的空白会话侧聊（旧实现不再维护，首次启动即清理）。
 - `Ctrl+R` 页面刷新不影响侧聊：Host 进程和子会话仍然存活。
 - 「添加至对话」的主对话附件保存在 `$DSH_HOME/quote-ask/main-quotes/<mainSessionId>.json`，
-  在下一轮开始时作为隐藏上下文 user 消息注入（不是 system prompt），一轮回答结束后由 Host 清空。
-  完全退出/重启 DSH 会清空全部主对话附件，页面刷新保留（Host 进程未重启）。
+  在下一轮开始时作为隐藏上下文 user 消息注入（不是 system prompt）；一轮回答结束后 Host 清空
+  该轮的 `active`。**`pending`（已附加、尚未发问）跨重启保留**：1.2.7 起启动和退出都不再删除
+  `main-quotes/`，而是做「重启归一化」——逐文件只保留归一化后的 `pending`，`active` 置空、
+  `turnActive` 置 false，`pending` 为空则删文件。已消费的 `active` 不会重新投递；重启后下一次
+  真人提问的 `agent/pre-step` 仍照常消费 `pending`。页面刷新同样保留。
 - 主对话、其他插件的数据不受影响。
 
 ## 二、如何让侧聊不出现在左侧列表（为什么不用 archive）
@@ -100,7 +103,7 @@ marker、右侧栏 tab 都还在；关闭标签页仍走原有 cleanup。
 | 浮层 | `dsh-quote-ask.selection-menu`、引用面板、顶部标签栏滚动条 |
 | 模型上下文 | `agent.inject` 的隐藏上下文 user 消息（`source.kind = 'dsh-quote-ask'`），不用 system prompt |
 | localStorage | `dsh-quote-ask.*` |
-| CSS | `.dsh-quote-ask-*` + 仅针对自己 session id 的行隐藏规则 |
+| CSS | `.dsh-quote-ask-*` + 仅限 `.dsh-quote-ask-conversation` 的 `[data-chat-flow-kind="context"]` 整行隐藏 + 仅针对自己 session id 的行隐藏规则 |
 
 ### 现实中的交集
 

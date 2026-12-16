@@ -1,6 +1,6 @@
 # Quote Ask · dsh-quote-ask
 
-> **Since 1.2.0**: side chats are forks of the main conversation, so the provider prefix cache is reused; their output folder is `side_chat/<id>/` under the main workspace. Quotes are appended as context messages with full anchors after the fork prefix — no `system prompt`, no `context.md`. Closing a side chat deletes that folder and the child session artifacts; old 1.1 side chats are cleaned up.
+> **Since 1.2.0**: side chats are forks of the main conversation, so the provider prefix cache is reused; their output folder is `side_chat/<id>/` under the main workspace. Quotes are appended as compact context messages — the quoted text plus a minimal locating snippet — after the fork prefix; the full anchor stays Host-side. No `system prompt`, no `context.md`. Closing a side chat deletes that folder and the child session artifacts; old 1.1 side chats are cleaned up.
 
 > Quote Ask (引问) for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Desktop.
 > Select text in the main conversation → right-click → attach it to the next main-chat question or ask a temporary side chat that **sees the main conversation context** but **shows no inherited history**. Close its tab and every side-chat artifact is deleted.
@@ -17,7 +17,7 @@ When a conversation gets long, a quick question about one sentence usually
 forces a bad trade-off: asking in the main thread pollutes it, and starting a
 new conversation makes the model lose all context. This plugin gives you a
 third option: a clean temporary side chat that still knows the main conversation
-and exactly where your selection came from.
+and the exact excerpt you selected.
 
 ## Features
 
@@ -53,9 +53,12 @@ and exactly where your selection came from.
   side chats (1.2.5). A failed or empty model result falls back to the old
   deterministic title; later rounds never rewrite it, and titles recovered from
   old side chats are upgraded once at startup.
-- **Exact quote anchors**: DOM node key, turn, character offsets, surrounding
-  text, and full message text are captured, so repeated words are resolved to
-  the exact occurrence.
+- **Minimal locating context**: the DOM node key, turn, character offsets,
+  surrounding text and full message text are still recorded in the stored anchor
+  (the quote's identity for later add/remove), but the model only receives the
+  quoted text, an optional source line (message kind/turn), and at most 80
+  characters immediately before and after the selection — no offsets, node key
+  or full message text. Repeated words are still pinned by that snippet.
 - **Side chats are forks of the main conversation**: the model inherits the main
   conversation history and reuses the provider prefix cache. The write boundary
   and quotes are appended after the fork prefix as hidden model-only context
@@ -83,6 +86,12 @@ and exactly where your selection came from.
 - **Side chats survive restarts**: open fork side chats (and their titles/quotes)
   are restored after a DSH restart; they are cleaned up only when you close the
   tab. A page reload (`Ctrl+R`) also keeps them.
+- **Pending quotes survive restarts**: quotes attached with “Add to conversation”
+  but not yet asked stay in `main-quotes/<session>.json` across a full DSH
+  restart and are still delivered to the next human question. On startup and
+  shutdown the Host keeps normalized `pending`, clears the previous turn's
+  `active` state and resets `turnActive`, so a consumed quote is never delivered
+  twice.
 - **Only the conversation's own model route**: apart from one extra title
   request via the side chat's provider/model after the first round, the plugin
   makes no network requests; no telemetry, no extra account.
@@ -143,10 +152,11 @@ Then fully quit and relaunch DSH. Your main conversations are untouched.
 
 ## Data & privacy
 
-Quotes and the write boundary are appended locally as hidden context user
-messages after the fork prefix (no `context.md`, no system-prompt injection), so
-the model inherits the main conversation exactly as a normal forked DSH
-conversation would. Its only extra request is the side-chat title call: after
+Quotes (the excerpt plus at most 80 characters of before/after context) and the
+write boundary are appended locally as hidden context user messages after the
+fork prefix (no `context.md`, no system-prompt injection), so the model inherits
+the main conversation exactly as a normal forked DSH conversation would. Its
+only extra request is the side-chat title call: after
 the first round ends it sends that round's quote, question and assistant answer
 (bounded to 4096 bytes, never inherited history) through the side chat's own
 provider/model. There is no telemetry. On close it deletes the `side_chat/<id>/`

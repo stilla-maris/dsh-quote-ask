@@ -3,6 +3,16 @@
 All notable changes to this project are documented here. The project follows
 [Semantic Versioning](https://semver.org/) while DSH itself is pre-1.0.
 
+## [1.2.7] - 2026-12-16
+
+### Changed
+
+- Quote placement text sent to the model is now slim: `buildQuoteInjectionText` (shared by main-conversation and side-chat quotes) sends the quoted excerpt as-is, plus an optional one-line source (`flowKind` / turn) and at most 80 characters of before/after context nearest the selection (before = tail, after = head, clipped with `…`). The stored anchor is unchanged (node key, turn, character offsets, 600-character context, up to 12k message text), but `messageText`, `charStart`/`charEnd`/`messageLength`, `nodeKey`/`flowKey` and the old full-text blocks no longer reach the model; the null-anchor hint and the closing instruction no longer point at anchor details.
+- Pending 「添加至对话」 quotes now survive a full DSH restart: startup and shutdown no longer delete `main-quotes/`. A new `normalizeMainQuoteStore()` walks the state files, keeps only normalized `pending`, clears `active`, sets `turnActive` to false and deletes states with no pending quotes. The next human `agent/pre-step` after a restart still consumes pending; an `active` quote from the previous process is never delivered again. Page reload already kept them.
+- DSH 0.3 context-injection rows are now hidden as a whole flow row: `.dsh-quote-ask-conversation [data-chat-flow-kind="context"]{display:none !important}` replaces the two old `[data-context-injection-body]` body/parent rules (0.3 renders that body only while its collapsed-by-default row is expanded, so the old selectors missed the collapsed title row). Scoped to the side-chat conversation only.
+- The main-quote idle fallback now accepts DSH 0.3's string `agent/status` value `'idle'` as well as the legacy boolean `false`; `'running'` and other values return early. Before, `status !== false` was always true on 0.3, so the fallback never cleared `active`/`turnActive` when the turn/end clear was missed.
+- Change size: **net +252 lines**, measured against the 1.2.6 working tree with docs and tests included (four consecutive commits, each ≤ 120: +58 quote slimming, +40 context-row CSS + idle status, +100 pending persistence, +54 docs and release notes).
+
 ## [1.2.6] - 2026-12-16
 
 ### Changed
