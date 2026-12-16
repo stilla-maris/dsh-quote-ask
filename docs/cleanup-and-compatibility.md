@@ -68,7 +68,7 @@ fork 侧聊**跨重启保留**：
   完全退出/重启 DSH 会清空全部主对话附件，页面刷新保留（Host 进程未重启）。
 - 主对话、其他插件的数据不受影响。
 
-## 二、为什么不用 DSH 的 archive 隐藏侧聊
+## 二、如何让侧聊不出现在左侧列表（为什么不用 archive）
 
 DSH 的 `archived-session-gate` 会对归档会话的每一个 `agent/pre-step` 返回 reject。实测表现是：
 
@@ -76,15 +76,14 @@ DSH 的 `archived-session-gate` 会对归档会话的每一个 `agent/pre-step` 
 turn/start → turn/end { reason: { kind: "blocked" } }
 ```
 
-模型永远不会被调用，侧聊无法回答。因此本插件**不归档侧聊**，而是在浏览器端按自己的 session id
-注入精确的列表行隐藏规则：
+模型永远不会被调用，侧聊无法回答。因此本插件**不归档侧聊**。1.2.5 起 fork 带 DSH 0.3 的
+`origin: 'side'`：workspace tree（含搜索）直接过滤 `origin === 'side'` 的会话，主视图的当前
+会话行回溯到父对话，不需要 DOM 隐藏。它只影响列表可见性，session 文件、`side_chat/` 目录、
+marker、右侧栏 tab 都还在；关闭标签页仍走原有 cleanup。
 
-```css
-[data-row-key="session:<our-side-session-id>"] { display: none !important; }
-```
-
-这样既不会污染左侧列表，也不会触发模型的 archive gate。关闭时客户端还会把该会话记入
-`dsh-quote-ask.closed-sessions.v1`，在列表刷新后继续隐藏，直到宿主清理完成。
+旧侧聊没有 `origin`，不会被自动隐藏（DSH 没有公开接口改 header）。浏览器端按 session id 的
+`[data-row-key="session:<id>"] { display: none !important; }` 规则只剩兜底：关闭时客户端把该
+会话记入 `dsh-quote-ask.closed-sessions.v1`，在清理完成前继续隐藏（也覆盖没有 origin 的老侧聊）。
 
 ## 三、和别的插件会不会冲突
 

@@ -670,7 +670,10 @@ async function main() {
   }
   await clientTest.openSideChat(clientCtx, '引用', { nodeKey: 'assistant-step:1:1', charStart: 0, charEnd: 2 }, MAIN_SESSION_ID)
   assert.equal(forkCalls.length, 1, 'openSideChat forks once')
-  assert.deepEqual(forkCalls[0], { sessionId: MAIN_SESSION_ID }, 'fork uses the main session id')
+  assert.deepEqual(forkCalls[0], { sessionId: MAIN_SESSION_ID, origin: 'side' }, 'fork uses the main session id and hides as a side conversation')
+  const clientSource = readFileSync(clientPath, 'utf8')
+  assert.equal((clientSource.match(/sessions\.fork\(/g) ?? []).length, 1, 'exactly one sessions.fork call site')
+  assert.ok(clientSource.includes("sessions.fork({ sessionId: mainSessionId, origin: 'side' })"), 'the only fork call passes origin side')
   assert.equal(createCalls.length, 0, 'openSideChat never creates a blank session')
   assert.equal(opened.length, 1, 'side tab opened after bind')
 

@@ -3,6 +3,17 @@
 All notable changes to this project are documented here. The project follows
 [Semantic Versioning](https://semver.org/) while DSH itself is pre-1.0.
 
+## [1.2.5] - 2026-12-16
+
+### Added
+
+- Right-sidebar start page (guide) gets a 「侧聊」 entry: our own `sidebar.right.tab.guide.entry` card creates a blank side chat for the current conversation (the same path as right-click 「创建侧边聊天」) and opens it in the guide tab's place with `replaceTab: true`, so no empty tab is left. A click while a creation is in flight is ignored, a failure keeps the guide and shows the reason, and rendering creates nothing — switching tabs or reloading never forks. DSH's default-page rule is unaffected: the three builtin guide entries (files, terminal, browser) plus this one at order 40 make four, so the guide stays the default seed.
+
+### Changed
+
+- Side chats no longer show in the left conversation list or its search: the fork now passes DSH 0.3's `origin: 'side'`, so the workspace tree hides the row and the main view's current row resolves to the parent conversation. This is display-only — the session, its `side_chat/` folder, marker and right-sidebar tab stay, and closing the tab still runs the existing cancel-and-cleanup path. Side chats created before 1.2.5 have no `origin` and still appear in the list (no migration: DSH has no public API to rewrite a session header); the stored session name still carries the `侧聊·` prefix.
+- Change size: **net +148 lines**, measured against the 1.2.2 working tree with docs and tests included (two consecutive commits: hide +28, guide +120).
+
 ## [1.2.2] - 2026-12-13
 
 ### Fixed

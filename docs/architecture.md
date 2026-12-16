@@ -27,10 +27,13 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
    `fork: true`、状态 `prepared`）。此目录就是模型被要求写入的唯一目录，但它是提示词层面的
    “软隔离”，不是文件系统硬边界。
 
-3. **fork 主对话**
-   客户端调用 `scope.sessions.fork({ sessionId: mainSessionId })`，得到子 session id；
+3. **fork 主对话（`origin: 'side'`）**
+   客户端调用 `scope.sessions.fork({ sessionId: mainSessionId, origin: 'side' })`，得到子 session id；
    随后 `POST /bind` 写入 marker。fork 子会话的 **cwd 保持主工作区**（这样前缀缓存可复用），
-   `side_chat/<id>/` 只是输出目录，不是 cwd。
+   `side_chat/<id>/` 只是输出目录，不是 cwd。`origin: 'side'` 让 DSH 的 workspace tree 把侧聊从
+   左侧列表和搜索里隐藏，并让主视图的当前会话行回溯到父对话；它只影响可见性，会话、目录、
+   marker 和标签页都还在，关闭标签页仍走原来的清理。1.2.5 之前建的侧聊没有 `origin`，仍会
+   出现在左侧列表（不迁移：DSH 没有公开接口改 session header）。
 
 4. **绑定与注入**
    宿主等待子 agent 就绪（最多 3 秒），比较主/子 agent 的 model（不一致会让前缀缓存失效，
@@ -49,12 +52,12 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
    客户端按 `data-chat-flow-key`/`data-chat-turn` 隐藏 fork 继承来的历史行（纯视觉），
    隐藏「加载更早」，并把右键菜单限制为只追加到当前侧聊（不能侧聊里再开侧聊）。
 
-6. **侧聊标题（两处分工）**
+6. **侧聊标题（标签页与会话名分开）**
    - **右侧栏标签页**（侧聊面板上方的标题）显示**不带 `侧聊·` 前缀**的标题：新侧聊默认显示主对话标题，
      问过第一句后改成 `关键词相关意图`（例如 `getline相关举例`）；
-   - **左侧对话总览**里那一行是真实会话名，始终带 `侧聊·` 前缀（`侧聊·getline相关举例`），
-     避免被当成主对话；两处标题分开维护：本地 entry 的 `title` 是标签页标题，`sessionTitle` 是已应用的
-     会话名，`displayTitleOf` / `sessionTitleOf` / `applySideChatSessionTitle` 负责换算与改名。
+   - 会话的**真实 session 名**仍带 `侧聊·` 前缀（`侧聊·getline相关举例`），但 1.2.5 起侧聊带
+     `origin: 'side'`，左侧列表不再显示它；两处标题分开维护：本地 entry 的 `title` 是标签页标题，
+     `sessionTitle` 是已应用的会话名，`displayTitleOf` / `sessionTitleOf` / `applySideChatSessionTitle` 负责换算与改名。
    - 关键词取引用里第一个“像代码标识符”的词（跳过 `cin`/`int`/`include` 这类语言词），
      找不到就用引用片段；意图由问题里的「举例/报错/优化/原理/区别/对比/用法/原因/详解/说明」
      等规则归一，规则都不中就用问题前几个字。标题由宿主路由 `POST /dsh-quote-ask/side-title` 生成：
@@ -71,8 +74,8 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
 
 8. **关闭**
    浏览器先取消生成，`POST /cleanup`；宿主删除 `side_chat/<id>/`、marker/journal 和该 fork
-   子 session 的日志、projection cache、spill 产物，主对话与主工作区永远不动。客户端隐藏
-   左侧列表行并删除本地 entry；晚写草稿在 1.5s / 6s 补删。
+   子 session 的日志、projection cache、spill 产物，主对话与主工作区永远不动。客户端删除本地
+   entry（`closed-sessions` 的 DOM 隐藏仍保留，用于没有 `origin` 的老侧聊）；晚写草稿在 1.5s / 6s 补删。
 
 9. **重启**
    `open` 状态的 fork 侧聊 **跨重启保留**（标题、引用、tab 一起恢复）；宿主只在用户关闭
@@ -140,7 +143,7 @@ fire-and-forget 通知，等到前端观察到 `running` 再 POST 回来，队�
 - `shell.overlay` slot：右键菜单与引用面板浮层
 - `plugins.detail.section`：插件详情页里的「引用文本」开关
 - `resources.register({ protocol: 'quoteask' })`：把 fork 子 session 包装成 tab 可打开的资源
-- `sessions.fork` / `sessions.using` / `sessions.retain`：fork 子会话与关闭时取消
+- `sessions.fork({ origin: 'side' })` / `sessions.using` / `sessions.retain`：fork 子会话（`origin: 'side'` 让 DSH 左侧列表隐藏它）与关闭时取消
 - `sessions.retain(..., { facets: { conversation: true } })`：side chat 的 retain 带 `facets: { conversation: true }`（DSH 0.2.2-rc.3 起必须，否则不进行 Conversation 组装、侧聊 tab 白屏）
 - `agent.inject`（宿主侧）：侧聊写入边界与侧聊引用注入
 - `agent/pre-step`（宿主侧）：主对话引用的投递（追加到本次请求的 `messages`）

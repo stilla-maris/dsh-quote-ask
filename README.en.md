@@ -42,13 +42,12 @@ and exactly where your selection came from.
 - **Clean UI**: the side chat starts blank; the composer sits at the bottom like
   a normal conversation. No side-chat-in-side-chat: selecting inside a side chat
   only appends to that same side chat.
-- **Automatic side-chat titles, split across the two surfaces**: the side-panel
-  tab shows an unprefixed title — the main conversation's title for a brand-new
-  side chat, then a compact `<keyword>相关<intent>` topic after the first question
-  (e.g. `getline相关举例` for a quoted `getline(cin, s)` plus "举个例子"); the row in
-  the left conversation overview always carries the `侧聊·` prefix
-  (`侧聊·getline相关举例`) so it is never mistaken for a main conversation. Titles
-  recovered from old side chats are upgraded once at startup.
+- **Automatic side-chat titles**: the side-panel tab shows an unprefixed title —
+  the main conversation's title for a brand-new side chat, then a compact
+  `<keyword>相关<intent>` topic after the first question (e.g. `getline相关举例`
+  for a quoted `getline(cin, s)` plus "举个例子"). The stored session name still
+  carries the `侧聊·` prefix, though the left list no longer shows side chats
+  (1.2.5). Titles recovered from old side chats are upgraded once at startup.
 - **Exact quote anchors**: DOM node key, turn, character offsets, surrounding
   text, and full message text are captured, so repeated words are resolved to
   the exact occurrence.
@@ -66,8 +65,13 @@ and exactly where your selection came from.
   scrollbar appears at the **top** of the strip; drag it, click the track to jump,
   or `Shift`+wheel to scroll sideways. The thumb tracks the pointer 1:1 while
   dragging.
-- **No conversation-list pollution**: quote-ask rows are hidden without using
-  DSH's archive feature, which would block model steps.
+- **No conversation-list pollution**: since 1.2.5 the fork passes DSH 0.3's
+  `origin: 'side'`, so DSH itself hides the side chat from the left list and its
+  search and points the main view's row back at the parent conversation. This is
+  display only — the session, `side_chat/` folder, marker and right-sidebar tab
+  remain; closing the tab is what cleans up. Side chats created before 1.2.5
+  have no origin and still show in the list (no migration). DSH's archive
+  feature is not used (it would block model steps).
 - **Delete on close**: the side chat's `side_chat/<id>/` directory, child session
   log, projection cache, spill data, and cleanup proof are removed; the main
   conversation and main workspace are never touched.
