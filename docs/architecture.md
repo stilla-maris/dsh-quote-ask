@@ -134,10 +134,23 @@ fire-and-forget 通知，等到前端观察到 `running` 再 POST 回来，队�
 要求一个活的 Peer，判定通过才调用 handler；`connection` 通过同步的 `webserver/authorize`
 提供来源与凭据判定。所以插件不再自带第二道门——少的那道门由框架替它把着，安全强度不变。
 
+## 开始界面的「侧聊」入口（1.2.5）
+
+右侧栏开始界面是 DSH 的 guide tab。`sidebarRightTabs.register` 的 `guide` 条目（`id: 'side-chat'`,
+`order: 40`，标题「侧聊」，描述「在当前对话旁开一个侧边聊天」）加上 `sidebar.right.tab.guide.entry`
+（key = `dsh-quote-ask`）的自定义卡片 `makeGuideEntry` 就是本插件的入口：点击 →
+`openSideChatFromGuide`（按主对话 id 记 in-flight 标记，重复点击忽略）→ 同一个
+`openSideChat(scope, '', null, mainSessionId)` → `tab.actions.openResource(address, { replaceTab: true })`
+把新侧聊 tab 放进 guide 原位（guide 随之关闭，不会多出空 tab）；失败时 guide 保留、卡片内
+`role="alert"` 显示「侧聊创建失败：…」并释放标记。创建只在点击回调里发生（没有 effect），切 tab /
+reload 不会新建。DSH 的 `defaultSeed` 只在**全部** guide 条目恰为一条时才直接打开那一页；内置
+files/terminal/browser 三条 + 本插件这条（order 40）共四条，默认页仍是 guide。
+
 ## 涉及到的 DSH 扩展点
 
-- `sidebarRightTabs.register`：右侧栏 tab 类型
+- `sidebarRightTabs.register`：右侧栏 tab 类型（1.2.5 起带 `guide` 条目：`id: 'side-chat'`、`order: 40`）
 - `sidebar.right.pane.tab` slot：tab body
+- `sidebar.right.tab.guide.entry` slot：开始界面自定义卡片（key `dsh-quote-ask`，点击才创建侧聊）
 - `conversation.content` factory：对话渲染
 - `conversation.input.left` slot：输入框工具栏里的引用 chip
 - `shell.overlay` slot：右键菜单与引用面板浮层

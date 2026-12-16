@@ -93,6 +93,7 @@ marker、右侧栏 tab 都还在；关闭标签页仍走原有 cleanup。
 |---|---|
 | Host HTTP 路由 | `/dsh-quote-ask/*` |
 | 右侧栏 tab | `id=dsh-quote-ask`，`kind=quoteask` |
+| 开始界面入口 | `sidebarRightTabs.register` 的 `guide` 条目（`id=side-chat`, `order=40`）+ `sidebar.right.tab.guide.entry` 自定义卡片（key `dsh-quote-ask`） |
 | 资源协议 | `quoteask`（`dsh-resource://quoteask/session/<id>`） |
 | 子 slot | `dsh-quote-ask.conversation` |
 | 输入框工具位 | `conversation.input.left` 里的一个 chip（`dsh-quote-ask-quotes`） |

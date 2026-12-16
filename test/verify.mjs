@@ -493,12 +493,19 @@ async function main() {
   }
 
   const fakeDom = createFakeDom()
+  const fakeReact = {
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+    Fragment: {},
+    useState: () => [null, () => {}],
+    useEffect: () => {},
+    useRef: () => ({ current: null }),
+  }
   globalThis.window = {
     __ModuleLoader__: {
       load(definition) {
         assert.equal(definition.id, 'dsh-quote-ask')
         globalThis.__clientExports = definition.factory((id) => {
-          if (id === 'react') return { createElement: () => null, Fragment: {}, useState: () => [null, () => {}], useEffect: () => {}, useRef: () => ({ current: null }) }
+          if (id === 'react') return fakeReact
           if (id === 'react-dom') return { createPortal: () => null }
           throw new Error('unexpected module ' + id)
         })
@@ -534,8 +541,8 @@ async function main() {
   const clientCtx = {
     effect(cb) { cb(); return () => {} },
     slots: {
-      inject(name, register) { if (['sidebar.right.pane.tab', 'sidebar.right.pane.tab.title', 'shell.overlay', 'conversation.input.left', 'plugins.detail.section'].includes(name)) register() },
-      register(options) { registered.slots.push(options); return () => {} },
+      inject(name, register) { if (['sidebar.right.pane.tab', 'sidebar.right.pane.tab.title', 'sidebar.right.tab.guide.entry', 'shell.overlay', 'conversation.input.left', 'plugins.detail.section'].includes(name)) register() },
+      register(options, component) { registered.slots.push({ ...options, component }); return () => {} },
     },
     resources: { register() { return () => {} } },
     sidebarRightTabs: { register(def) { registered.tabs.push(def); return () => {} } },
@@ -688,6 +695,33 @@ async function main() {
   assert.ok(storedEntry !== undefined, 'side-chat entry stored')
   assert.equal(storedEntry.title, '未命名', 'new side chat display title falls back to the main-title placeholder')
   assert.equal(storedEntry.sessionTitle, '侧聊·未命名', 'new side chat left overview title is prefixed')
+
+  // 1.2.5 — guide 「侧聊」 entry: its card creates one blank side chat on click (never on render).
+  const guide = registered.tabs[0].guide[0]
+  assert.equal(guide.title(), '侧聊', 'guide entry is labelled 侧聊')
+  assert.ok(guide.description().length > 0, 'guide entry has a description')
+  const guideCard = registered.slots.find((slot) => slot.name === 'sidebar.right.tab.guide.entry' && slot.key === 'dsh-quote-ask')
+  assert.ok(guideCard && typeof guideCard.component === 'function', 'custom guide card registered')
+  const guideOpens = []
+  const guideButton = guideCard.component({
+    sessionId: MAIN_SESSION_ID, title: guide.title(), description: guide.description(),
+    useTabInfo: () => ({ tab: { id: 'tab-guide', actions: { openResource(address, options) { guideOpens.push({ address, options }) } } } }),
+  })
+  assert.equal(forkCalls.length, 1, 'rendering the guide card does not fork')
+  clientCtx.sessions.fork = async (opts) => { forkCalls.push(opts); return 'session-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' }
+  guideButton.props.onClick()
+  guideButton.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(forkCalls.length, 2, 'double click forks exactly one side chat')
+  assert.deepEqual(forkCalls.at(-1), { sessionId: MAIN_SESSION_ID, origin: 'side' }, 'guide fork is a blank origin-side fork')
+  assert.deepEqual(guideOpens, [{ address: 'dsh-resource://quoteask/session/session-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', options: { replaceTab: true } }], 'guide opens the new side chat once in the guide tab place')
+
+  // A failed creation rejects (the card shows it) and releases the in-flight guard.
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async () => ({ ok: false, status: 503, async json() { return { ok: false, error: 'boom' } } })
+  await assert.rejects(clientTest.openSideChatFromGuide(clientCtx, MAIN_SESSION_ID, () => {}), /boom/)
+  await assert.rejects(clientTest.openSideChatFromGuide(clientCtx, MAIN_SESSION_ID, () => {}), /boom/, 'guard released after a failed click')
+  globalThis.fetch = realFetch
 
   rmSync(TMP_HOME, { recursive: true, force: true })
   console.log('ALL CHECKS PASSED')

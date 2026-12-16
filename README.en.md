@@ -26,6 +26,8 @@ and exactly where your selection came from.
 - **Conversation-wide side chat**: right-click anywhere in the main conversation
   except your own question bubbles and the composer, including assistant answer
   areas, and choose “Create side chat” to open one with no quoted excerpt.
+- **Start-page entry**: the right-sidebar start page (“开始界面”) has a 「侧聊」
+  card that opens a blank side chat for the current conversation in place of the guide.
 - **Native quote switch**: DSH's own “Quote text” selection button is off by
   default to avoid duplicate quote entries; re-enable it from the switch on the
   plugin's detail page.
@@ -111,7 +113,8 @@ $dsh = "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\ds
 ```
 
 Usage: open a conversation, select text, right-click → “在侧边聊天中提问”
-(Ask in side chat), and use the right-sidebar tab. Close the tab to clean up.
+(Ask in side chat), and use the right-sidebar tab; the start page also has 「侧聊」.
+Close the tab to clean up.
 
 ## Uninstall
 
