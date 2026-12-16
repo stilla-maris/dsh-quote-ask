@@ -385,6 +385,40 @@ async function main() {
   assert.equal(emptyStep.messages.length, 2, 'empty payload.messages still delivers')
   assert.equal(hooks.readMainQuoteState(MAIN_SESSION_ID).pending.length, 0, 'empty payload delivery consumes the queue')
 
+  // 1.2.7 — DSH 0.3 emits `agent/status` with the string `'idle' | 'running'`
+  // (older hosts used boolean false). Only an idle signal clears active.
+  const statusEvents = listeners.get('agent/status') ?? []
+  assert.equal(statusEvents.length, 1, 'exactly one agent/status listener registered')
+  const activeBeforeStatus = hooks.readMainQuoteState(MAIN_SESSION_ID)
+  assert.ok(activeBeforeStatus.active.length > 0, 'the earlier turn left active quotes to clear')
+  assert.equal(activeBeforeStatus.turnActive, true, 'the active turn is marked before the idle signal')
+  statusEvents[0]({ agent: mainAgent, status: 'running' })
+  const afterRunningStatus = hooks.readMainQuoteState(MAIN_SESSION_ID)
+  assert.equal(afterRunningStatus.active.length, activeBeforeStatus.active.length, 'running status leaves active quotes untouched')
+  assert.equal(afterRunningStatus.turnActive, true, 'running status keeps turnActive true')
+  statusEvents[0]({ agent: mainAgent, status: 'idle' })
+  const afterIdleStatus = hooks.readMainQuoteState(MAIN_SESSION_ID)
+  assert.equal(afterIdleStatus.active.length, 0, 'idle status clears the active quotes')
+  assert.equal(afterIdleStatus.turnActive, false, 'idle status resets turnActive')
+
+  // The legacy boolean false still means idle.
+  const legacyIdleAttached = await callRoute(routes, 'attach-main-quote', {
+    mainSessionId: MAIN_SESSION_ID,
+    quote: 'legacy idle probe',
+  })
+  assert.equal(legacyIdleAttached.status, 200, 'legacy idle probe attached')
+  const legacyIdleQuestion = humanMessage('legacy idle probe question')
+  const legacyIdleStep = await preStep[0](
+    { agent: mainAgent, turn: 7, step: 1, signal: { aborted: false }, messages: [legacyIdleQuestion] },
+    async () => ({ kind: 'accept', messages: [legacyIdleQuestion] }),
+  )
+  assert.equal(legacyIdleStep.messages.length, 2, 'legacy idle probe delivered')
+  assert.equal(hooks.readMainQuoteState(MAIN_SESSION_ID).active.length, 1, 'legacy idle probe is active')
+  statusEvents[0]({ agent: mainAgent, status: false })
+  const afterLegacyFalse = hooks.readMainQuoteState(MAIN_SESSION_ID)
+  assert.equal(afterLegacyFalse.active.length, 0, 'legacy boolean false still clears active quotes')
+  assert.equal(afterLegacyFalse.turnActive, false, 'legacy boolean false still resets turnActive')
+
   const sideChatId = '22222222-2222-4222-8222-222222222222'
   const prepared = await callRoute(routes, 'prepare', {
     sideChatId,
@@ -885,6 +919,11 @@ async function main() {
   assert.equal(forkCalls.length, 1, 'openSideChat forks once')
   assert.deepEqual(forkCalls[0], { sessionId: MAIN_SESSION_ID, origin: 'side' }, 'fork uses the main session id and hides as a side conversation')
   const clientSource = readFileSync(clientPath, 'utf8')
+  // 1.2.7 — DSH 0.3 collapses context-injection rows, so data-context-injection-body
+  // is absent while collapsed: hide the whole flow row by its kind, scoped to our tab.
+  assert.ok(clientSource.includes('.dsh-quote-ask-conversation [data-chat-flow-kind="context"]{display:none !important}'), 'context-injection rows are hidden by flow kind')
+  assert.equal(clientSource.includes('[data-context-injection-body]{display:none'), false, 'the old body-only hide rule is gone')
+  assert.equal(clientSource.includes('div:has(> [data-context-injection-body])'), false, 'the old parent :has rule is gone')
   assert.equal((clientSource.match(/sessions\.fork\(/g) ?? []).length, 1, 'exactly one sessions.fork call site')
   assert.ok(clientSource.includes("sessions.fork({ sessionId: mainSessionId, origin: 'side' })"), 'the only fork call passes origin side')
   assert.equal(createCalls.length, 0, 'openSideChat never creates a blank session')
