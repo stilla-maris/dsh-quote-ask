@@ -652,6 +652,40 @@ async function main() {
   assert.equal(permissionMocks.approval.overrideOf(mainSessionForLock), 'never', 'the main approval policy follows its own preset')
   assert.equal(mainSessionForLock.events.some((event) => event.type === 'sandbox/mode' && event.data.mode === 'read-only'), false, 'the lock never adds a read-only event to the main session')
 
+  // /permission workspace-write inside a side chat: DSH appends its three knob
+  // events; the Host reverts them from a microtask (DSH forbids re-entrant
+  // appends while a session event is being published).
+  const switchStart = childLocked.events.length
+  permissionMocks.permissionPresets.set(childLocked, 'workspace-write')
+  assert.equal(permissionMocks.sandboxPolicy.overrideOf(childLocked), 'workspace-write', 'the simulated /permission widened the sandbox')
+  publishSessionEvents(listeners, childLocked, switchStart)
+  assert.equal(permissionMocks.sandboxPolicy.overrideOf(childLocked), 'workspace-write', 'the listener did not append synchronously inside the event publication')
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(permissionMocks.sandboxPolicy.overrideOf(childLocked), 'read-only', '/permission workspace-write is pulled back to read-only')
+  assert.equal(permissionMocks.approval.overrideOf(childLocked), 'never', 'approval policy is pulled back to never')
+  assert.equal(childLocked.events.at(-1).type, 'approval/policy', 'the correction ends with approval/policy=never')
+  assert.equal(childLocked.events.at(-1).data.policy, 'never')
+
+  // /permission read-only in a locked side chat would ask for approval=ask;
+  // it is pulled back to never without touching the sandbox.
+  const readOnlyStart = childLocked.events.length
+  permissionMocks.permissionPresets.set(childLocked, 'read-only')
+  publishSessionEvents(listeners, childLocked, readOnlyStart)
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(permissionMocks.sandboxPolicy.overrideOf(childLocked), 'read-only', 'sandbox stays read-only')
+  assert.equal(permissionMocks.approval.overrideOf(childLocked), 'never', '/permission read-only cannot re-enable approval prompts in a side chat')
+
+  // A raw sandbox/mode switch (no /permission) is also pulled back.
+  const rawStart = childLocked.events.length
+  childLocked.append('sandbox/mode', { mode: 'danger-full-access' })
+  publishSessionEvents(listeners, childLocked, rawStart)
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(permissionMocks.sandboxPolicy.overrideOf(childLocked), 'read-only', 'a raw sandbox/mode event is pulled back to read-only')
+  assert.equal(permissionMocks.approval.overrideOf(childLocked), 'never', 'approval stays never after a raw sandbox event')
+
   const appended = await callRoute(routes, 'append-quote', { sideChatId, quote: '第二条引用片段' })
   assert.equal(appended.status, 200, 'append-quote status')
   assert.equal(appended.body.quoteCount, 2, 'second quote stored')
@@ -815,6 +849,29 @@ async function main() {
   createdListeners[0]({ agent: { session: mainSessionNow }, source: 'resume' })
   assert.equal(mainSessionNow.events.length, beforeMainCreated, 'agent/created never locks the main conversation')
   assert.equal(permissionMocks.sandboxPolicy.overrideOf(mainSessionNow), 'danger-full-access', 'main conversation permission stays what the user chose')
+
+  // Fail-closed gate: if the lock cannot be applied, the side-chat step is
+  // rejected instead of running with wider permissions.
+  const unlockedOld = makeSession(oldLazySessionId, MAIN_CWD)
+  const originalSetPreset = permissionMocks.permissionPresets.set
+  permissionMocks.permissionPresets.set = () => { throw new Error('permission service unavailable') }
+  let gateDecision
+  try {
+    gateDecision = await preStep[0](
+      { agent: { session: unlockedOld }, turn: 1, step: 1, signal: { aborted: false }, messages: [] },
+      async () => ({ kind: 'enter', messages: [] }),
+    )
+  } finally {
+    permissionMocks.permissionPresets.set = originalSetPreset
+  }
+  assert.equal(gateDecision.kind, 'reject', 'a side-chat step is rejected when its read-only lock cannot be applied')
+  const gateAllowed = await preStep[0](
+    { agent: { session: unlockedOld }, turn: 1, step: 1, signal: { aborted: false }, messages: [] },
+    async () => ({ kind: 'enter', messages: [] }),
+  )
+  assert.equal(gateAllowed.kind, 'enter', 'the gate locks an unlocked side chat and lets it proceed')
+  assert.equal(permissionMocks.sandboxPolicy.overrideOf(unlockedOld), 'read-only', 'the gate applied permission/preset=read-only and sandbox/mode=read-only')
+  assert.equal(permissionMocks.approval.overrideOf(unlockedOld), 'never', 'the gate applied approval/policy=never')
 
   // A side chat with no question keeps the default title: no synthesized name.
   const noQuestionTitle = await callRoute(routes, 'side-title', { sideChatId: liveId })
