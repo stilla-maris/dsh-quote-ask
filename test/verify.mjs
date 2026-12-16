@@ -180,6 +180,12 @@ async function main() {
   )
   assert.equal(hooks.normalizeQuoteText('  a\r\nb  '), 'a\nb')
 
+  // 1.2.6 title helpers mirror DSH's main-title output, cleanup and bounds.
+  assert.equal(hooks.sideTitleFromOutput('\n **getline 输入举例** \n这是解释'), 'getline 输入举例', 'first non-empty line, whole-line ** stripped')
+  assert.equal(hooks.sideTitleFromOutput('*强调* 不是整行'), '*强调* 不是整行', 'inline emphasis is kept')
+  assert.equal(hooks.normalizeSideTitle('A\u001b[31mB\u0007 C'), 'AB C', 'control sequences are cleaned')
+  assert.ok(Buffer.byteLength(hooks.normalizeSideTitle('中'.repeat(100)), 'utf8') <= 80, 'title is capped at 80 UTF-8 bytes')
+  assert.ok(Buffer.byteLength(hooks.sideChatTitleInput('引用'.repeat(3000), '问题'.repeat(3000), '回答'.repeat(3000)), 'utf8') <= 4096, 'title input is capped at 4096 bytes')
   const { ctx, routes, listeners } = makeHostContext()
   host.apply(ctx)
   assert.equal(promptSections.length, 0, 'no system-prompt injection for side chats or main quotes')
