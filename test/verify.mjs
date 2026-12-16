@@ -610,7 +610,12 @@ async function main() {
   assert.equal(bind.body.ok, true)
   const childInjections = injected.filter((item) => item.sessionId === CHILD_SESSION_ID)
   assert.equal(childInjections.length, 2, 'workspace + quote context injected')
-  assert.ok(childInjections[0].message.content[0].text.includes(workspace), 'workspace boundary injected')
+  const boundaryText = childInjections[0].message.content[0].text
+  assert.ok(boundaryText.includes('仅可查看') && boundaryText.includes('read-only'), '1.2.9 read-only boundary injected')
+  assert.ok(boundaryText.includes('不能新建、修改、删除或移动文件'), 'the boundary forbids file mutations')
+  assert.ok(boundaryText.includes('不要申请 sandbox 升级'), 'the boundary forbids escalation requests')
+  assert.equal(boundaryText.includes('所有新建文件'), false, 'the old write-to-side_chat instruction is gone')
+  assert.equal(boundaryText.includes(workspace), false, 'the model is no longer told to write under side_chat')
   const sideQuoteText = childInjections[1].message.content[0].text
   assert.ok(sideQuoteText.includes('紧邻选区的节选前后文'), 'minimal locating context injected')
   assert.ok(sideQuoteText.includes('被引用的关键片段'), 'quote injected')
