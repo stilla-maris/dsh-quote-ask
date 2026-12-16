@@ -686,6 +686,28 @@ async function main() {
   assert.equal(permissionMocks.sandboxPolicy.overrideOf(childLocked), 'read-only', 'a raw sandbox/mode event is pulled back to read-only')
   assert.equal(permissionMocks.approval.overrideOf(childLocked), 'never', 'approval stays never after a raw sandbox event')
 
+  // 1.2.9 — if the read-only lock cannot be applied, bind fails closed: the
+  // marker stays prepared, no context is injected and no tab is opened.
+  const failedId = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1'
+  const failedChild = 'session-b1b1b1b1-b1b1-4b1b-8b1b-b1b1b1b1b1b1'
+  const failedPrepared = await callRoute(routes, 'prepare', { sideChatId: failedId, mainSessionId: MAIN_SESSION_ID, quote: '' })
+  assert.equal(failedPrepared.status, 200, 'fail-closed probe prepared')
+  liveSessions.set(failedChild, makeSession(failedChild, MAIN_CWD))
+  makeAgent(failedChild)
+  writeProjectionCache(failedChild, MAIN_CWD)
+  const originalSetForBind = permissionMocks.permissionPresets.set
+  permissionMocks.permissionPresets.set = () => { throw new Error('permission service unavailable') }
+  let failedBind
+  try {
+    failedBind = await callRoute(routes, 'bind', { sideChatId: failedId, sessionId: failedChild })
+  } finally {
+    permissionMocks.permissionPresets.set = originalSetForBind
+  }
+  assert.equal(failedBind.status, 400, 'bind fails closed when the read-only lock cannot be applied')
+  assert.ok(failedBind.body.error.includes('read-only'), 'the bind error names the read-only lock')
+  assert.equal(JSON.parse(readFileSync(join(SIDE_ROOT, failedId, 'marker.json'), 'utf8')).status, 'prepared', 'a failed lock leaves the marker prepared, not open')
+  assert.equal(injected.filter((item) => item.sessionId === failedChild).length, 0, 'no context is injected when the lock fails')
+
   const appended = await callRoute(routes, 'append-quote', { sideChatId, quote: '第二条引用片段' })
   assert.equal(appended.status, 200, 'append-quote status')
   assert.equal(appended.body.quoteCount, 2, 'second quote stored')
@@ -872,7 +894,21 @@ async function main() {
   assert.equal(gateAllowed.kind, 'enter', 'the gate locks an unlocked side chat and lets it proceed')
   assert.equal(permissionMocks.sandboxPolicy.overrideOf(unlockedOld), 'read-only', 'the gate applied permission/preset=read-only and sandbox/mode=read-only')
   assert.equal(permissionMocks.approval.overrideOf(unlockedOld), 'never', 'the gate applied approval/policy=never')
-
+  // The gate runs before the decision-shape early return: an unlocked side chat
+  // is rejected even when the step decision carries no messages array.
+  const shapeUnlocked = makeSession(oldLazySessionId, MAIN_CWD)
+  const originalSetForShape = permissionMocks.permissionPresets.set
+  permissionMocks.permissionPresets.set = () => { throw new Error('permission service unavailable') }
+  let shapeDecision
+  try {
+    shapeDecision = await preStep[0](
+      { agent: { session: shapeUnlocked }, turn: 1, step: 1, signal: { aborted: false }, messages: [] },
+      async () => ({ kind: 'enter' }),
+    )
+  } finally {
+    permissionMocks.permissionPresets.set = originalSetForShape
+  }
+  assert.equal(shapeDecision.kind, 'reject', 'the gate runs before the decision-shape early return')
   // A side chat with no question keeps the default title: no synthesized name.
   const noQuestionTitle = await callRoute(routes, 'side-title', { sideChatId: liveId })
   assert.equal(noQuestionTitle.status, 200, 'side-title status without a question')
@@ -1224,7 +1260,7 @@ async function main() {
     'Access mode, current: ',
     'アクセスモード、現在: ',
     'Modo de acceso, actual: ',
-    "Mode d\\'accès, actuel : ", // the selector in the source carries the JS-escaped apostrophe
+    "Mode d\\'accès, actuel", // DSH's French aria-label puts U+00A0 before the colon: stop before the punctuation
     'Zugriffsmodus, aktuell: ',
     'Режим доступа, текущий: ',
     'Modo de acesso, atual: ',
