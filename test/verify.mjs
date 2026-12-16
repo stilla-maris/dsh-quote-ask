@@ -1217,6 +1217,25 @@ async function main() {
   assert.equal((clientSource.match(/\[data-chat-flow-kind="inherited-history"\]/g) ?? []).length, 1, 'the inherited-history selector has one scoped site')
   assert.ok(clientSource.includes('.dsh-quote-ask-inherited-row{display:none !important}'), 'the old turn-based row mask still applies')
   assert.ok(clientSource.includes("querySelectorAll('[data-chat-turn]')"), 'the old turn-based row mask is untouched')
+  // 1.2.9 — the side chat is read-only, so its composer permission picker is
+  // hidden by each localized aria-label prefix, scoped to our own container.
+  const permissionAriaPrefixes = [
+    '访问模式，当前：',
+    'Access mode, current: ',
+    'アクセスモード、現在: ',
+    'Modo de acceso, actual: ',
+    "Mode d\\'accès, actuel : ", // the selector in the source carries the JS-escaped apostrophe
+    'Zugriffsmodus, aktuell: ',
+    'Режим доступа, текущий: ',
+    'Modo de acesso, atual: ',
+  ]
+  for (const prefix of permissionAriaPrefixes) {
+    assert.ok(clientSource.includes('.dsh-quote-ask-conversation button[aria-label^="' + prefix + '"]'), 'side-chat permission picker hidden for prefix: ' + prefix)
+  }
+  assert.equal((clientSource.match(/button\[aria-label\^=/g) ?? []).length, 8, 'eight localized permission picker selectors')
+  assert.equal((clientSource.match(/\.dsh-quote-ask-conversation button\[aria-label\^=/g) ?? []).length, 8, 'every permission picker selector is scoped to the side-chat conversation')
+  assert.equal((clientSource.match(/aria-label\^="访问模式，当前："\]/g) ?? []).length, 1, 'the picker rule is not duplicated/global')
+  assert.ok(clientSource.includes('访问模式，当前：'), 'the Chinese aria-label prefix matches DSH PermissionSelect')
   assert.equal((clientSource.match(/sessions\.fork\(/g) ?? []).length, 1, 'exactly one sessions.fork call site')
   assert.ok(clientSource.includes("sessions.fork({ sessionId: mainSessionId, origin: 'side' })"), 'the only fork call passes origin side')
   assert.equal(createCalls.length, 0, 'openSideChat never creates a blank session')
