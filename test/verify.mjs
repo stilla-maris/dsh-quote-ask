@@ -627,6 +627,31 @@ async function main() {
   assert.equal(sideQuoteText.includes('消息标识'), false, 'the message identifier is not sent')
   assert.equal(childInjections[1].message.source.kind, 'dsh-quote-ask', 'context source is plugin-owned')
 
+  // 1.2.9 — bind pins the fork child to read-only + approval never before any
+  // user question. The main conversation keeps its own permission mode.
+  const childLocked = liveSessions.get(CHILD_SESSION_ID)
+  const childPermissionEvents = childLocked.events
+    .filter((event) => event.type === 'permission/preset' || event.type === 'sandbox/mode' || event.type === 'approval/policy')
+    .map((event) => event.type + ':' + JSON.stringify(event.data))
+  assert.deepEqual(childPermissionEvents, [
+    'permission/preset:{"preset":"read-only"}',
+    'sandbox/mode:{"mode":"read-only"}',
+    'approval/policy:{"policy":"never"}',
+  ], 'bind records permission/preset=read-only, sandbox/mode=read-only, approval/policy=never')
+  assert.equal(permissionMocks.sandboxPolicy.overrideOf(childLocked), 'read-only', 'child sandbox override is read-only')
+  assert.equal(permissionMocks.approval.overrideOf(childLocked), 'never', 'child approval policy is never, so a sandbox_permissions escalation is rejected deterministically')
+  assert.equal(permissionMocks.permissionPresets.current(childLocked), 'custom', 'read-only + never is not a preset bundle (the side chat hides the preset picker)')
+  const mainSessionForLock = liveSessions.get(MAIN_SESSION_ID)
+  assert.equal(mainSessionForLock.events.length, 0, 'bind never writes any permission event to the main session')
+
+  // A /permission switch in the main conversation goes through untouched.
+  permissionMocks.permissionPresets.set(mainSessionForLock, 'danger-full-access')
+  publishSessionEvents(listeners, mainSessionForLock, 0)
+  await Promise.resolve()
+  assert.equal(permissionMocks.sandboxPolicy.overrideOf(mainSessionForLock), 'danger-full-access', 'the main /permission switch stays in effect')
+  assert.equal(permissionMocks.approval.overrideOf(mainSessionForLock), 'never', 'the main approval policy follows its own preset')
+  assert.equal(mainSessionForLock.events.some((event) => event.type === 'sandbox/mode' && event.data.mode === 'read-only'), false, 'the lock never adds a read-only event to the main session')
+
   const appended = await callRoute(routes, 'append-quote', { sideChatId, quote: '第二条引用片段' })
   assert.equal(appended.status, 200, 'append-quote status')
   assert.equal(appended.body.quoteCount, 2, 'second quote stored')
@@ -741,6 +766,55 @@ async function main() {
   assert.equal(liveBind.status, 200, 'blank fork bind')
   hooks.sweepSideChats({ logger: { warn: (...args) => logs.push(args.join(' ')) } }, { bootAt: Date.now() + 1000 })
   assert.equal(existsSync(join(MAIN_CWD, 'side_chat', liveId)), true, 'open fork survives restart sweep')
+
+  // 1.2.9 — open fork side chats left by an earlier release are locked too:
+  // at startup when their session is already live, and on agent/created when a
+  // lazy session is resumed after the restart. The main conversation is untouched.
+  const oldLiveId = '66666666-6666-4666-8666-666666666666'
+  const oldLiveSessionId = 'session-77777777-7777-4777-8777-777777777777'
+  const oldLazyId = '88888888-8888-4888-8888-888888888888'
+  const oldLazySessionId = 'session-99999999-9999-4999-8999-999999999999'
+  function writeOldOpenMarker(sideChatId, sessionId) {
+    mkdirSync(join(SIDE_ROOT, sideChatId), { recursive: true })
+    writeFileSync(join(SIDE_ROOT, sideChatId, 'marker.json'), JSON.stringify({
+      version: 5, fork: true, sideChatId, mainSessionId: MAIN_SESSION_ID, sessionId,
+      cwd: MAIN_CWD, sourceCwd: MAIN_CWD, sideDir: join(MAIN_CWD, 'side_chat', sideChatId),
+      quotes: [], retiredQuotes: [], status: 'open', ownershipVerified: true,
+      createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z',
+    }), 'utf8')
+  }
+  function seedOldPermissions(session) {
+    session.append('permission/preset', { preset: 'workspace-write' })
+    session.append('sandbox/mode', { mode: 'workspace-write' })
+    session.append('approval/policy', { policy: 'ask' })
+  }
+  writeOldOpenMarker(oldLiveId, oldLiveSessionId)
+  writeOldOpenMarker(oldLazyId, oldLazySessionId)
+  const oldLiveSession = makeSession(oldLiveSessionId, MAIN_CWD)
+  seedOldPermissions(oldLiveSession)
+  liveSessions.set(oldLiveSessionId, oldLiveSession)
+  const oldBoot = makeHostContext()
+  host.apply(oldBoot.ctx)
+  assert.equal(permissionMocks.sandboxPolicy.overrideOf(oldLiveSession), 'read-only', 'startup lock: old open side chat with a live session becomes read-only')
+  assert.equal(permissionMocks.approval.overrideOf(oldLiveSession), 'never', 'startup lock: old open side chat approval policy becomes never')
+  assert.equal(permissionMocks.permissionPresets.current(oldLiveSession), 'custom', 'old locked side chat is read-only + never')
+  const createdListeners = oldBoot.listeners.get('agent/created') ?? []
+  assert.equal(createdListeners.length, 1, 'one agent/created lock listener registered')
+
+  // Lazy resume: the session is not live at boot; agent/created locks it.
+  const oldLazySession = makeSession(oldLazySessionId, MAIN_CWD)
+  seedOldPermissions(oldLazySession)
+  liveSessions.set(oldLazySessionId, oldLazySession)
+  makeAgent(oldLazySessionId)
+  assert.equal(permissionMocks.sandboxPolicy.overrideOf(oldLazySession), 'workspace-write', 'old lazy side chat is not locked before its agent exists')
+  createdListeners[0]({ agent: injectedBySession.get(oldLazySessionId), source: 'resume' })
+  assert.equal(permissionMocks.sandboxPolicy.overrideOf(oldLazySession), 'read-only', 'agent/created locks a lazily resumed old side chat to read-only')
+  assert.equal(permissionMocks.approval.overrideOf(oldLazySession), 'never', 'agent/created pins the resumed side chat approval policy to never')
+  const mainSessionNow = liveSessions.get(MAIN_SESSION_ID)
+  const beforeMainCreated = mainSessionNow.events.length
+  createdListeners[0]({ agent: { session: mainSessionNow }, source: 'resume' })
+  assert.equal(mainSessionNow.events.length, beforeMainCreated, 'agent/created never locks the main conversation')
+  assert.equal(permissionMocks.sandboxPolicy.overrideOf(mainSessionNow), 'danger-full-access', 'main conversation permission stays what the user chose')
 
   // A side chat with no question keeps the default title: no synthesized name.
   const noQuestionTitle = await callRoute(routes, 'side-title', { sideChatId: liveId })
