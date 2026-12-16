@@ -680,6 +680,39 @@ async function main() {
       async refresh() {},
     },
   }
+  // Session snapshots drive the title trigger: the client waits for the first
+  // round's `running` to go true -> false (or an initial idle probe on resume).
+  const titleSnapshots = new Map()
+  function titleSnapshot(sessionId) {
+    let state = titleSnapshots.get(sessionId)
+    if (state === undefined) {
+      state = { running: false, listeners: new Set(), releases: 0 }
+      titleSnapshots.set(sessionId, state)
+    }
+    return state
+  }
+  clientCtx.sessions.retain = (sessionId, options) => {
+    const state = titleSnapshot(sessionId)
+    state.options = options
+    return {
+      ready: Promise.resolve(),
+      binding: {
+        session: {
+          getSnapshot: () => ({ running: state.running }),
+          subscribe(listener) {
+            state.listeners.add(listener)
+            return () => state.listeners.delete(listener)
+          },
+        },
+      },
+      release() { state.releases += 1 },
+    }
+  }
+  function setTitleRunning(sessionId, running) {
+    const state = titleSnapshot(sessionId)
+    state.running = running
+    for (const listener of [...state.listeners]) listener()
+  }
   client.apply(clientCtx)
   assert.equal(registered.tabs.length, 1, 'side tab registered')
   assert.equal(registered.tabs[0].kind, 'quoteask', 'quoteask tab kind')
@@ -794,9 +827,15 @@ async function main() {
     release() {},
   })
   clientCtx.sidebarRight.openResource = (address) => opened.push(address)
+  const sideTitleCalls = []
+  let sideTitleReply = () => ({ ok: true, title: '', questionFound: false, answerFound: false, complete: false, source: 'none' })
   globalThis.fetch = async (url, init) => {
     const endpoint = String(url).split('/').pop()
     const body = init && init.body ? JSON.parse(init.body) : {}
+    if (endpoint === 'side-title') {
+      sideTitleCalls.push(body)
+      return { ok: true, status: 200, async json() { return sideTitleReply(body) } }
+    }
     assert.equal(endpoint === 'prepare' || endpoint === 'bind', true, 'unexpected client host call ' + endpoint)
     if (endpoint === 'prepare') return { ok: true, status: 200, async json() { return { ok: true, dir: join(MAIN_CWD, 'side_chat', body.sideChatId) } } }
     return { ok: true, status: 200, async json() { return { ok: true } } }
