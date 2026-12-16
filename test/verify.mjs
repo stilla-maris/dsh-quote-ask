@@ -81,7 +81,6 @@ function makeHostContext() {
       getSectionOrder() { throw new Error('custom sections pass a numeric order') },
     },
     get(service) {
-      if (service === 'connection') return { requestRejection: () => undefined }
       if (service === 'sessions') return { get: (sessionId) => liveSessions.get(sessionId) }
       if (service === 'sessionQuery') {
         return {

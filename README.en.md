@@ -6,7 +6,7 @@
 > Select text in the main conversation → right-click → attach it to the next main-chat question or ask a temporary side chat that **sees the main conversation context** but **shows no inherited history**. Close its tab and every side-chat artifact is deleted.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![DSH Desktop](https://img.shields.io/badge/DeepSeek%20Harness%20Desktop-0.2.1--rc.2-4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH Desktop](https://img.shields.io/badge/DeepSeek%20Harness%20Desktop-0.3.0--rc.1-4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
 [![Platform](https://img.shields.io/badge/tested-Windows%2011-blue)](#compatibility)
 
 ![dsh-quote-ask workflow](docs/assets/workflow.svg)
@@ -78,7 +78,7 @@ and exactly where your selection came from.
 
 ## Requirements
 
-- DeepSeek Harness **Desktop**, currently tested with `0.2.1-rc.2` on Windows 11.
+- DeepSeek Harness **Desktop**, currently tested with `0.3.0-rc.1` on Windows 11.
 - The Desktop profile (the plugin is disabled for web profiles).
 - No separate Node install is required; DSH ships its own runtime.
 
@@ -121,9 +121,10 @@ Then fully quit and relaunch DSH. Your main conversations are untouched.
 
 | Environment | Status |
 |---|---|
-| DSH Desktop 0.2.1-rc.2, Windows 11 | ✅ tested |
-| Other DSH 0.2.x Desktop builds | ⚠️ likely, not exhaustively tested |
-| DSH 0.3+ | ❌ blocked by `engines`, adaptation needed |
+| DSH Desktop 0.3.0-rc.1, Windows 11 | ✅ tested |
+| Other DSH 0.3.x / 0.4.x builds | ⚠️ declared, not version-by-version tested |
+| DSH 0.2.x | ❌ unsupported (1.2.2 relies on framework admission) |
+| DSH 0.5 and newer (prereleases included) | ❌ blocked by `engines`, adaptation needed |
 | macOS / Linux | ⚠️ untested; issues/PRs welcome |
 | Web / CLI-only DSH | ❌ not applicable |
 

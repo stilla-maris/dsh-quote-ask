@@ -5,7 +5,7 @@
 > 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Desktop 用的「引用提问」插件：在主对话里选中一段文字，右键即可**添加到下一次主对话提问**，或在右侧开一个临时侧聊——它**带着主对话上下文**回答你选中的内容，但聊天界面**不显示任何继承来的历史**；关掉标签页，侧聊的所有痕迹都会被删除。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![DSH Desktop](https://img.shields.io/badge/DeepSeek%20Harness%20Desktop-0.2.1--rc.2-4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH Desktop](https://img.shields.io/badge/DeepSeek%20Harness%20Desktop-0.3.0--rc.1-4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
 [![Platform](https://img.shields.io/badge/tested-Windows%2011-blue)](#兼容性)
 [![No network](https://img.shields.io/badge/network-none-brightgreen)](#数据与隐私)
 
@@ -50,7 +50,7 @@ DSH 社区已经有一些侧聊/分支对话插件，本项目的侧重点是「
 
 ## 快速开始（Windows）
 
-> 当前版本仅在 **Windows 11 + DSH Desktop 0.2.1-rc.2** 上完整验证过。macOS / Linux 理论上可用，但安装路径和桌面端 CLI 位置不同，欢迎开 issue 反馈。更详细的安装、升级、排错见 [docs/installation.md](docs/installation.md)。
+> 当前版本仅在 **Windows 11 + DSH Desktop 0.3.0-rc.1** 上完整验证过。macOS / Linux 理论上可用，但安装路径和桌面端 CLI 位置不同，欢迎开 issue 反馈。更详细的安装、升级、排错见 [docs/installation.md](docs/installation.md)。
 
 ### 1. 下载插件
 
@@ -113,7 +113,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall-windows.ps1
 - **这是桌面端插件**：只对 DSH Desktop 生效，Web 版 / 纯 CLI 不会加载。
 - **它会读取主对话内容**：侧聊是主对话的 fork 子对话，模型直接继承主对话历史（复用前缀缓存）；引用与写入目录约束以隐藏的上下文 user 消息附在 fork 前缀之后，不写 `context.md`、不改 system prompt。这些内容会随侧聊问题一起发送给模型（和你在主对话里提问时一样），请按你平时的数据边界使用。
 - **它是本地目录安装**：安装后 profile 里指向你下载的文件夹；移动或删除该文件夹会导致插件失效，重新安装即可。
-- **版本锁定**：`engines.dsh` 要求 `>=0.2.1-rc.2 <0.3.0`。DSH 升级到 0.3+ 后插件会拒绝加载（不会拖垮 DSH），需要重新适配。
+- **版本锁定**：`engines.dsh` 声明 `>=0.3.0-rc.1 <0.5.0-0`（`-0` 是 semver 写法，表示连 0.5.0 的预发布版也不放行）。1.2.2 起路由鉴权交给框架，所以不再支持 0.2.x；0.4.x 已声明在范围内但未逐版验证；DSH 升到 0.5 及以上（含预览版）后插件会拒绝加载（不会拖垮 DSH），需要重新适配。
 - **首次安装可能需要联网**：桌面端插件安装底层调用 pnpm；本地路径安装通常不需要下载依赖，但首次初始化 profile 可能需要网络。
 - **Windows 路径含空格/中文**：脚本会处理引号；手动执行时请用双引号包住仓库路径。
 
@@ -121,9 +121,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall-windows.ps1
 
 | 项目 | 状态 |
 |---|---|
-| DSH Desktop 0.2.1-rc.2（Windows 11） | ✅ 已验证 |
-| DSH Desktop 其他 0.2.x | ⚠️ 理论兼容，未逐一验证 |
-| DSH 0.3+ | ❌ 会被 `engines` 阻止，需升级适配 |
+| DSH Desktop 0.3.0-rc.1（Windows 11） | ✅ 已验证 |
+| DSH Desktop 其他 0.3.x / 0.4.x | ⚠️ 已声明支持，未逐版验证 |
+| DSH Desktop 0.2.x | ❌ 不再支持（1.2.2 起依赖框架鉴权） |
+| DSH 0.5 及以上（含预览版） | ❌ 会被 `engines` 阻止，需升级适配 |
 | macOS / Linux | ⚠️ 未验证；欢迎 PR / issue |
 | Web 版 / 纯 CLI | ❌ 不适用 |
 

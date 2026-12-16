@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. The project follows
 [Semantic Versioning](https://semver.org/) while DSH itself is pre-1.0.
 
+## [1.2.2] - 2026-12-13
+
+### Fixed
+
+- DSH 0.3 compatibility: the Host half no longer mounts a fence of its own. Every route used to open with a guard that asked `connection.requestRejection` whether to admit the request and answered `503` when that API was missing. DSH 0.3.0-rc.1 removed the method, so the guard rejected every request: the right-click menu still rendered, but 「添加至对话」 and 「在侧边聊天中提问」 both came back `503 Service Unavailable`. Routes now rely on DSH's own admission — a route registered without `auth` defaults to `required` (a live Peer), decided by `connection` through the synchronous `webserver/authorize` event before the handler is called, so the plugin keeps no second fence.
+- `engines.dsh` is now `>=0.3.0-rc.1 <0.5.0-0` (the `-0` component keeps a 0.5.0 prerelease out too): 1.2.2 depends on DSH's own route admission (0.3+), so 0.2.x is no longer supported; 0.4.x sits inside the declared range but is not verified release by release.
+- Side-chat tab white screen: DSH 0.2.2-rc.3 onward runs Conversation assembly only for a reference that retains the `conversation` facet. The `quoteask` resource's `sessions.retain` reference did not pass `facets: { conversation: true }`, so `SessionProvider` received an empty snapshot: the side chat rendered blank in the right-hand tab (the same session still displayed when opened from the left conversation list). The retain now passes the facet and the tab renders normally.
+- Change size: **net -8 lines**, measured against 1.2.1 with docs and tests included; the guard block and its twelve call sites are deleted, and the additions are the version/engines bump, the architecture note, the README and installation range statements, the AGENTS.md engines rule and one Host comment, and this entry.
+
 ## [1.2.1] - 2026-11-29
 
 ### Fixed

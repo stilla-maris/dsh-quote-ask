@@ -5,7 +5,7 @@
 ## 前置检查
 
 - **DeepSeek Harness Desktop**（不是浏览器里的 Web 版）已安装并能正常打开；
-- DSH 版本为 `0.2.1-rc.2` 或同系列 `0.2.x`（`0.3+` 会被插件的 `engines` 拒绝加载）；
+- DSH 版本为 `0.3.0-rc.1` 或 0.3.x / 0.4.x（`engines` 声明 `>=0.3.0-rc.1 <0.5.0-0`；0.2.x 与 0.5 及以上（含预览版）会被拒绝加载）；
 - 知道 DSH 的安装目录（默认 `%LOCALAPPDATA%\Programs\DeepSeek Harness`）；
 - 插件文件夹中有 `package.json`、`cordis.patch.yml`、`lib/`、`locale/`、`icon.svg`。
 
@@ -68,7 +68,7 @@ Windows 可能给从浏览器下载的 ZIP 打上 Mark-of-the-Web。先对 ZIP �
 
 - 是否**完全退出**了 DSH（任务管理器里没有残留）？
 - 是否装到了 `desktop` profile（命令里必须有 `--profile desktop`）？
-- DSH 版本是否在 `>=0.2.1-rc.2 <0.3.0`？
+- DSH 版本是否在 `>=0.3.0-rc.1 <0.5.0-0`？
 
 ### 右键没有菜单 / 引用 chip 不出现
 

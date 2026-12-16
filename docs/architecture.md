@@ -120,6 +120,17 @@ fire-and-forget 通知，等到前端观察到 `running` 再 POST 回来，队�
 否则「附加了引用、还没发问」的间隙里若有后台唤醒（定时任务、子代理回执、goal 续轮）开了一轮，
 引用会被那一轮吃掉，用户真正的问题反而没有引用。被唤醒轮跳过后，引用留到下一次真人提问。
 
+## 路由鉴权（1.2.2 修复）
+
+1.2.1 及以前，每条宿主路由的 handler 开头都跑一个自带守卫：向 `connection.requestRejection`
+问「这个请求要不要拒」，拿不到判定就回 `503`（fail closed）。DSH 0.3 重做了接入层，
+`requestRejection` 已不存在——守卫于是对**每个**请求都回 503，主对话「添加至对话」和
+「在侧边聊天中提问」全部失效（右键菜单还在，点下去只有 503）。
+
+0.3 起鉴权归框架：`ctx.webServer.register` 注册的路由不带 `auth` 时默认 `required`，
+要求一个活的 Peer，判定通过才调用 handler；`connection` 通过同步的 `webserver/authorize`
+提供来源与凭据判定。所以插件不再自带第二道门——少的那道门由框架替它把着，安全强度不变。
+
 ## 涉及到的 DSH 扩展点
 
 - `sidebarRightTabs.register`：右侧栏 tab 类型
@@ -130,9 +141,10 @@ fire-and-forget 通知，等到前端观察到 `running` 再 POST 回来，队�
 - `plugins.detail.section`：插件详情页里的「引用文本」开关
 - `resources.register({ protocol: 'quoteask' })`：把 fork 子 session 包装成 tab 可打开的资源
 - `sessions.fork` / `sessions.using` / `sessions.retain`：fork 子会话与关闭时取消
+- `sessions.retain(..., { facets: { conversation: true } })`：side chat 的 retain 带 `facets: { conversation: true }`（DSH 0.2.2-rc.3 起必须，否则不进行 Conversation 组装、侧聊 tab 白屏）
 - `agent.inject`（宿主侧）：侧聊写入边界与侧聊引用注入
 - `agent/pre-step`（宿主侧）：主对话引用的投递（追加到本次请求的 `messages`）
-- `ctx.webServer.register` + `connection`：宿主路由（每个路由都在 trust fence 后面）
+- `ctx.webServer.register`：宿主路由（不带 `auth` 时默认 `required`，由 DSH 的接入层判定身份）
 
 ## 为什么没有构建步骤
 

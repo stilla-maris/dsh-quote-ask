@@ -36,7 +36,7 @@ DSH Desktop 插件。主对话里选中文字 → 右键 →「在侧边聊天�
 - 改完必须 `node scripts/check.mjs` 全绿；不过不许交付。
 - 客户端或宿主任一改动，都要真重启 DSH 后在 UI 里点一遍（`Ctrl+R` 不够）。
 - 改行为时同步：`README.md`、`README.en.md`、`CHANGELOG.md`、`docs/architecture.md`、`lib/client/index.js` 头注释。
-- 不引入依赖、不加构建步骤、不动 `engines`。
+- 不引入依赖、不加构建步骤；`engines` 只在用户明确要求时改，改完同步两份 README 与 `docs/installation.md`。
 - 不碰运行时的 `side_chat/` 产物目录和 `~/.dsh/quote-ask/` 数据。
 - 删除引用必须同时重写 marker 与待发送列表（不能只改 UI）。
 
@@ -53,4 +53,4 @@ DSH Desktop 插件。主对话里选中文字 → 右键 →「在侧边聊天�
 
 ## 发布
 
-GitHub `stilla-maris/dsh-quote-ask`；线上最新 v1.0.0，本地 1.2.0 未发布。流程见 `RELEASING.md`。
+GitHub `stilla-maris/dsh-quote-ask`；线上最新 v1.0.0，本地 1.2.2 未发布（1.2.1 起适配 DSH 0.3.0-rc.1）。流程见 `RELEASING.md`。

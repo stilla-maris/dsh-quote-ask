@@ -1,6 +1,6 @@
 {
   "name": "dsh-quote-ask",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Quote Ask for DeepSeek Harness Desktop: select text in the main conversation, right-click, and either attach it to the next main-chat prompt or ask in a forked side conversation. Side-chat outputs live under side_chat/<id> and are deleted on close.",
   "license": "MIT",
   "author": "dsh-quote-ask contributors",
@@ -47,7 +47,7 @@
     "check": "node scripts/check.mjs"
   },
   "engines": {
-    "dsh": ">=0.2.1-rc.2 <0.3.0"
+    "dsh": ">=0.3.0-rc.1 <0.5.0-0"
   },
   "dsh": {
     "manifestVersion": 1,
