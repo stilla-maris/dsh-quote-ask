@@ -30,6 +30,75 @@ const injected = []
 const promptSections = []
 const logs = []
 
+/* 1.2.9 — a small stand-in for DSH's permission services: events are the only
+ * source of truth (as in DSH's projections) and appends are rejected while a
+ * `session/event` publication is in flight, exactly like DSH's Session. */
+const permissionSpecs = {
+  'read-only': { sandbox: 'read-only', approval: 'ask' },
+  'workspace-write': { sandbox: 'workspace-write', approval: 'ask' },
+  'danger-full-access': { sandbox: 'danger-full-access', approval: 'never' },
+}
+function permissionKnobs(session) {
+  const knobs = { preset: null, sandbox: null, approval: null }
+  for (const event of Array.isArray(session.events) ? session.events : []) {
+    if (event.type === 'permission/preset') knobs.preset = event.data.preset
+    else if (event.type === 'sandbox/mode') knobs.sandbox = event.data.mode
+    else if (event.type === 'approval/policy') knobs.approval = event.data.policy
+  }
+  return knobs
+}
+function permissionDerive(knobs) {
+  const sandbox = knobs.sandbox ?? 'workspace-write'
+  const approval = knobs.approval ?? 'ask'
+  if (knobs.preset !== null && permissionSpecs[knobs.preset] !== undefined
+    && permissionSpecs[knobs.preset].sandbox === sandbox && permissionSpecs[knobs.preset].approval === approval) return knobs.preset
+  for (const name of Object.keys(permissionSpecs)) {
+    if (permissionSpecs[name].sandbox === sandbox && permissionSpecs[name].approval === approval) return name
+  }
+  return 'custom'
+}
+const permissionMocks = {
+  permissionPresets: {
+    set(session, name) {
+      const spec = permissionSpecs[name]
+      if (spec === undefined) throw new Error('unknown preset ' + name)
+      const knobs = permissionKnobs(session)
+      if (permissionDerive(knobs) !== name) session.append('permission/preset', { preset: name })
+      if (spec.sandbox !== (knobs.sandbox ?? 'workspace-write')) session.append('sandbox/mode', { mode: spec.sandbox })
+      if (spec.approval !== (knobs.approval ?? 'ask')) session.append('approval/policy', { policy: spec.approval })
+    },
+    current(session) { return permissionDerive(permissionKnobs(session)) },
+  },
+  sandboxPolicy: { overrideOf(session) { return permissionKnobs(session).sandbox ?? undefined } },
+  approval: { overrideOf(session) { return permissionKnobs(session).approval ?? undefined } },
+}
+function makeSession(sessionId, cwd) {
+  return {
+    id: sessionId,
+    header: { cwd },
+    events: [],
+    append(type, data) {
+      if (this.publishing === true) throw new Error('session append cannot reenter while another append is being published')
+      const event = { seq: this.events.length, type, data: JSON.parse(JSON.stringify(data)) }
+      this.events.push(event)
+      return event
+    },
+    ownEvents() { return this.events },
+  }
+}
+/** Deliver newly appended events to the host's `session/event` listeners. */
+function publishSessionEvents(targetListeners, session, fromIndex) {
+  const callbacks = targetListeners.get('session/event') ?? []
+  for (let index = fromIndex; index < session.events.length; index += 1) {
+    session.publishing = true
+    try {
+      for (const callback of callbacks) callback(session, session.events[index])
+    } finally {
+      session.publishing = false
+    }
+  }
+}
+
 const llmState = { calls: [], chunks: [], fail: false, model: { reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } } }
 
 /** Configure the fake LLM stream for the next title call. */
@@ -115,6 +184,9 @@ function makeHostContext() {
       if (service === 'workspaceRegistry') {
         return { async archiveSession() {}, async unarchiveSession() {} }
       }
+      if (service === 'permissionPresets') return permissionMocks.permissionPresets
+      if (service === 'sandboxPolicy') return permissionMocks.sandboxPolicy
+      if (service === 'approval') return permissionMocks.approval
       if (service === 'llm') {
         return {
           async prepareCall(config, signal, configure) {
@@ -157,6 +229,7 @@ function makeAgent(sessionId) {
     inject(message) {
       injected.push({ sessionId, message })
     },
+    get session() { return liveSessions.get(sessionId) ?? null },
   }
   injectedBySession.set(sessionId, agent)
   return agent
@@ -245,7 +318,7 @@ async function main() {
   host.apply(ctx)
   assert.equal(promptSections.length, 0, 'no system-prompt injection for side chats or main quotes')
 
-  liveSessions.set(MAIN_SESSION_ID, { header: { cwd: MAIN_CWD }, events: [] })
+  liveSessions.set(MAIN_SESSION_ID, makeSession(MAIN_SESSION_ID, MAIN_CWD))
   makeAgent(CHILD_SESSION_ID)
 
   // Main-conversation quotes travel through `agent/pre-step`, never through a
@@ -529,7 +602,7 @@ async function main() {
   assert.equal(marker.quotes.length, 1, 'marker keeps the initial quote')
   assert.equal(marker.quotes[0].anchor.charStart, 12, 'marker keeps the anchor')
 
-  liveSessions.set(CHILD_SESSION_ID, { header: { cwd: MAIN_CWD }, events: [] })
+  liveSessions.set(CHILD_SESSION_ID, makeSession(CHILD_SESSION_ID, MAIN_CWD))
   writeProjectionCache(CHILD_SESSION_ID, MAIN_CWD)
   const logDirectory = sessionLogDirectory(CHILD_SESSION_ID, MAIN_CWD, host)
   const bind = await callRoute(routes, 'bind', { sideChatId, sessionId: CHILD_SESSION_ID })
@@ -656,7 +729,7 @@ async function main() {
   const liveChild = 'session-cccccccc-cccc-4ccc-8ccc-cccccccccccc'
   const livePrepared = await callRoute(routes, 'prepare', { sideChatId: liveId, mainSessionId: MAIN_SESSION_ID, quote: '' })
   assert.equal(livePrepared.status, 200, 'blank fork prepare')
-  liveSessions.set(liveChild, { header: { cwd: MAIN_CWD }, events: [] })
+  liveSessions.set(liveChild, makeSession(liveChild, MAIN_CWD))
   makeAgent(liveChild)
   writeProjectionCache(liveChild, MAIN_CWD)
   const liveBind = await callRoute(routes, 'bind', { sideChatId: liveId, sessionId: liveChild })
