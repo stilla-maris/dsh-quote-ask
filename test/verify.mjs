@@ -68,6 +68,7 @@ function makeReq(payload) {
 function makeHostContext() {
   const routes = new Map()
   const listeners = new Map()
+  const effects = new Map()
   const scope = {
     on(event, callback) {
       const list = listeners.get(event) ?? []
@@ -82,7 +83,9 @@ function makeHostContext() {
     effect(callback, label) {
       if (String(label).includes('startup sweep')) return () => {}
       const disposer = callback()
-      return typeof disposer === 'function' ? disposer : () => {}
+      const stop = typeof disposer === 'function' ? disposer : () => {}
+      effects.set(String(label), stop)
+      return stop
     },
     inject(_deps, callback) { return callback(scope) },
     systemPrompt: {
@@ -145,7 +148,7 @@ function makeHostContext() {
       },
     },
   }
-  return { ctx: scope, routes, listeners }
+  return { ctx: scope, routes, listeners, effects }
 }
 
 const injectedBySession = new Map()
@@ -418,6 +421,81 @@ async function main() {
   const afterLegacyFalse = hooks.readMainQuoteState(MAIN_SESSION_ID)
   assert.equal(afterLegacyFalse.active.length, 0, 'legacy boolean false still clears active quotes')
   assert.equal(afterLegacyFalse.turnActive, false, 'legacy boolean false still resets turnActive')
+
+  // 1.2.7 — pending main-conversation quotes survive a full DSH restart. The
+  // startup normalisation keeps pending (normalised), clears active, resets
+  // turnActive; the next human pre-step still consumes it, and active is never
+  // delivered again.
+  const mainQuoteStatePath = join(SIDE_ROOT, 'main-quotes', MAIN_SESSION_ID + '.json')
+  mkdirSync(dirname(mainQuoteStatePath), { recursive: true })
+  writeFileSync(mainQuoteStatePath, JSON.stringify({
+    version: 1,
+    active: [{ text: 'consumed in the previous process', anchor: null }],
+    pending: [{
+      text: 'pending survives the restart',
+      anchor: { nodeKey: 'restart-node', flowKind: 'assistant-step', turn: 4, charStart: 0, charEnd: 5, before: '重启前的短上下文', after: '重启后的短上下文' },
+    }],
+    turnActive: true,
+    updatedAt: '2026-12-16T00:00:00.000Z',
+  }), 'utf8')
+  const restarted = makeHostContext()
+  host.apply(restarted.ctx)
+  const restartedState = hooks.readMainQuoteState(MAIN_SESSION_ID)
+  assert.equal(restartedState.pending.length, 1, 'startup keeps pending quotes')
+  assert.equal(restartedState.pending[0].text, 'pending survives the restart', 'the pending quote text is kept')
+  assert.equal(restartedState.active.length, 0, 'startup clears the active turn')
+  assert.equal(restartedState.turnActive, false, 'startup resets turnActive')
+  const restartedRaw = JSON.parse(readFileSync(mainQuoteStatePath, 'utf8'))
+  assert.equal(restartedRaw.version, 1, 'normalised state keeps the version field')
+  assert.equal(typeof restartedRaw.updatedAt, 'string', 'normalised state keeps updatedAt')
+  assert.equal(restartedRaw.active.length, 0, 'normalised file has no active quotes')
+  assert.equal(restartedRaw.turnActive, false, 'normalised file has turnActive false')
+  const restartedPreStep = restarted.listeners.get('agent/pre-step') ?? []
+  assert.equal(restartedPreStep.length, 1, 'restarted host registers one pre-step consumer')
+  const restartQuestion = humanMessage('重启后的真人提问')
+  const restartStep = await restartedPreStep[0](
+    { agent: mainAgent, turn: 1, step: 1, signal: { aborted: false }, messages: [restartQuestion] },
+    async () => ({ kind: 'accept', messages: [restartQuestion] }),
+  )
+  assert.equal(restartStep.messages.length, 2, 'the restarted host delivers pending on the next human step')
+  assert.ok(restartStep.messages[1].content[0].text.includes('pending survives the restart'), 'the restored pending quote reaches the model')
+  assert.ok(restartStep.messages[1].content[0].text.includes('重启前的短上下文') && restartStep.messages[1].content[0].text.includes('重启后的短上下文'), 'the restored quote keeps its short locating context')
+  const afterRestartStep = hooks.readMainQuoteState(MAIN_SESSION_ID)
+  assert.equal(afterRestartStep.pending.length, 0, 'the restarted consumer drains pending')
+  assert.equal(afterRestartStep.active.length, 1, 'the delivered quote becomes active')
+  restarted.listeners.get('session/event')[0]({ id: MAIN_SESSION_ID }, { type: 'turn/end', data: { turn: 1 } })
+  assert.equal(hooks.readMainQuoteState(MAIN_SESSION_ID).active.length, 0, 'turn end clears the restarted active quote')
+  assert.equal(existsSync(mainQuoteStatePath), false, 'the empty state file is removed')
+
+  // A state file whose pending is empty is removed by the normalisation.
+  writeFileSync(mainQuoteStatePath, JSON.stringify({
+    version: 1,
+    active: [{ text: 'stale active only', anchor: null }],
+    pending: [],
+    turnActive: true,
+    updatedAt: '2026-12-16T00:00:00.000Z',
+  }), 'utf8')
+  hooks.normalizeMainQuoteStore()
+  assert.equal(existsSync(mainQuoteStatePath), false, 'normalisation deletes a state file with no pending quotes')
+
+  // Disposing the plugin at shutdown must not delete pending quotes either.
+  writeFileSync(mainQuoteStatePath, JSON.stringify({
+    version: 1,
+    active: [{ text: 'active at shutdown', anchor: null }],
+    pending: [{ text: 'pending over shutdown', anchor: null }],
+    turnActive: true,
+    updatedAt: '2026-12-16T00:00:00.000Z',
+  }), 'utf8')
+  const shutdownCleanup = restarted.effects.get('quote-ask: shutdown cleanup')
+  assert.equal(typeof shutdownCleanup, 'function', 'shutdown disposer captured')
+  shutdownCleanup()
+  const afterShutdown = hooks.readMainQuoteState(MAIN_SESSION_ID)
+  assert.deepEqual(afterShutdown.pending.map((item) => item.text), ['pending over shutdown'], 'shutdown keeps pending quotes on disk')
+  assert.equal(afterShutdown.active.length, 0, 'shutdown normalisation clears the active turn')
+  assert.equal(afterShutdown.turnActive, false, 'shutdown normalisation resets turnActive')
+  hooks.removeMainQuote(MAIN_SESSION_ID, 'pending over shutdown', null)
+  assert.equal(existsSync(mainQuoteStatePath), false, 'shutdown probe state cleaned up')
+
 
   const sideChatId = '22222222-2222-4222-8222-222222222222'
   const prepared = await callRoute(routes, 'prepare', {
