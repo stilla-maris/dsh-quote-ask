@@ -119,5 +119,5 @@ marker、右侧栏 tab 都还在；关闭标签页仍走原有 cleanup。
 - 主对话与主工作区不会被写入或删除；侧聊只删自己的 `side_chat/<sideChatId>/` 与它证明归属的
   session 产物，绝不触碰主对话的会话文件。
 - 插件的注入内容是隐藏上下文 user 消息，不改 system prompt、不改缓存前缀。
-- 插件不发起网络请求；模型请求由 DSH 自身发出。
+- 除侧聊标题那一次模型调用（首轮回答结束后经该侧聊的 provider/model 发出）外，插件不发起网络请求；其余模型请求由 DSH 自身发出。
 - 所有宿主代码在 `lib/index.js`，浏览器代码在 `lib/client/index.js`，可审计。

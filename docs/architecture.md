@@ -9,7 +9,7 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
 | 文件 | 运行环境 | 职责 |
 |---|---|---|
 | `lib/index.js` | DSH 宿主 | 准备 `side_chat/<id>/` 与 marker、绑定 fork 子会话、注入写入边界与引用、注册 HTTP 路由、清理侧聊产物、启动清扫 |
-| `lib/client/index.js` | DSH 渲染进程 | 右侧栏 tab、fork 子会话渲染、隐藏继承历史、引用 chip、选中文字右键菜单、侧聊标题自增、顶部标签栏滚动条、关闭标签页 |
+| `lib/client/index.js` | DSH 渲染进程 | 右侧栏 tab、fork 子会话渲染、隐藏继承历史、引用 chip、选中文字右键菜单、侧聊标题（模型生成）、顶部标签栏滚动条、关闭标签页 |
 
 `cordis.patch.yml` 只插入一条 Host row，并把这个 row 限制在 `profileContext.name === 'desktop'` 时启用；Web profile 即使误装也不会挂载。
 
@@ -53,19 +53,33 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
    隐藏「加载更早」，并把右键菜单限制为只追加到当前侧聊（不能侧聊里再开侧聊）。
 
 6. **侧聊标题（标签页与会话名分开）**
-   - **右侧栏标签页**（侧聊面板上方的标题）显示**不带 `侧聊·` 前缀**的标题：新侧聊默认显示主对话标题，
-     问过第一句后改成 `关键词相关意图`（例如 `getline相关举例`）；
-   - 会话的**真实 session 名**仍带 `侧聊·` 前缀（`侧聊·getline相关举例`），但 1.2.5 起侧聊带
+   - **右侧栏标签页**（侧聊面板上方的标题）显示**不带 `侧聊·` 前缀**的标题：新侧聊默认显示主对话标题；
+     第一轮回答结束后改成模型生成的短标题（如 `getline 输入示例`）。
+   - 会话的**真实 session 名**仍带 `侧聊·` 前缀（`侧聊·getline 输入示例`），但 1.2.5 起侧聊带
      `origin: 'side'`，左侧列表不再显示它；两处标题分开维护：本地 entry 的 `title` 是标签页标题，
      `sessionTitle` 是已应用的会话名，`displayTitleOf` / `sessionTitleOf` / `applySideChatSessionTitle` 负责换算与改名。
-   - 关键词取引用里第一个“像代码标识符”的词（跳过 `cin`/`int`/`include` 这类语言词），
-     找不到就用引用片段；意图由问题里的「举例/报错/优化/原理/区别/对比/用法/原因/详解/说明」
-     等规则归一，规则都不中就用问题前几个字。标题由宿主路由 `POST /dsh-quote-ask/side-title` 生成：
-     读取 marker 里的 quotes + 该 fork 子会话自己的第一条 `user/message`（跳过继承事件与插件注入的上下文），
-     做确定性摘要，不调用模型；
+   - **何时生成（1.2.6）**：客户端不再轮询 DOM 的第一条用户消息，而是 `sessions.retain` 这条侧聊并订阅
+     session 快照：`running` 由 `true -> false`（回答结束）才调 `POST /dsh-quote-ask/side-title` 且带
+     `mode: 'llm'`。`titleAutoDone` 仍是一次性闩，后续轮次不重写。reload 后 `resumeSideChatTitles` 对未完成的
+     entry 先做一次 idle 探测；宿主只在首轮有 `turn/end` 且有助手文本时生成。快照比日志先转 idle 时，客户端
+     最多重试 20 次（900ms 间隔），再等 `running` 变化。
+   - **本轮素材**：宿主读 marker 的 quotes + 该 fork 子会话自己的事件——第一条真人 `user/message`（跳过继承
+     事件与插件注入上下文；同一 turn 的插话追问不改变第一问），以及它之后、该 turn 的 `turn/end` 之前的
+     `assistant/message` 文本（只取 text block，不含 reasoning）。不用主对话历史/继承历史；引用、提问、回答
+     JSON 框住后总字节 ≤ 4096。
+   - **模型调用**（对齐 DSH `dsh-session-title-first-prompt-llm` / `dsh-session-title-llm`）：route 取
+     `session.requestHeader()?.config` 的 provider/model；`ctx.llm.prepareCall({provider, model, maxTokens:
+     4096}, signal, configure)`，configure 选 `model.reasoning?.efforts[0]?.id`；`call.stream({...call.config,
+     messages, system, sessionId, purpose: 'session-title', signal})`；只有 `finish.kind === 'stop'`（且无
+     tool-call）才算成功；60s 超时用 AbortController 中断，finally 清定时器。system prompt 同主标题风格：同语言、
+     约 5 words / 10 CJK chars、只返回一行纯文本、无引号/markdown/解释/代码、信息少也给 best-effort。
+     输出取首个非空行、剥整行 `**…**` 强调、清控制字符并截断到 80 UTF-8 字节。
+   - **失败兜底**：llm 服务缺失、取不到 route、prepareCall/stream 失败、finish 非 `stop`、空输出，都返回
+     `buildSideChatTitle(quotes, question)` 的确定性标题（`关键词相关意图`，`source: 'fallback'`）；成功时只走
+     LLM 路径，不再跑确定性拼接。缺省 `mode`（旧调用方与旧标题迁移）只走确定性路径，不花 token。
    - 标签栏文字由插件注册的 `sidebar.right.pane.tab.title` seat 实时渲染，跟着 localStorage 里 entry 的标题变化走，
      所以改名会立刻反映在 tab 上（tab 记录本身的 title 只在打开时读一次，靠 seat 才能实时更新）；
-   - 旧格式 `侧聊·<主对话标题> · <首问>` 的侧聊在启动时自动升级一次。
+   - 旧格式 `侧聊·<主对话标题> · <首问>` 的侧聊在启动时自动升级一次（走不带 `mode` 的确定性路径）。
 
 7. **引用增删**
    - `append-quote` / `remove-quote` 改 marker，并对新追加的引用补一条注入消息；
@@ -158,6 +172,8 @@ files/terminal/browser 三条 + 本插件这条（order 40）共四条，默认�
 - `resources.register({ protocol: 'quoteask' })`：把 fork 子 session 包装成 tab 可打开的资源
 - `sessions.fork({ origin: 'side' })` / `sessions.using` / `sessions.retain`：fork 子会话（`origin: 'side'` 让 DSH 左侧列表隐藏它）与关闭时取消
 - `sessions.retain(..., { facets: { conversation: true } })`：side chat 的 retain 带 `facets: { conversation: true }`（DSH 0.2.2-rc.3 起必须，否则不进行 Conversation 组装、侧聊 tab 白屏）
+- `sessions.retain` + 快照 `running` / `subscribe`（浏览器侧）：等首轮回答结束再要标题（1.2.6）
+- `ctx.llm.prepareCall` / `call.stream`（宿主侧）：首轮结束后的侧聊标题模型调用（1.2.6；route 取这条侧聊自己的 `requestHeader()`，`purpose: 'session-title'`）
 - `agent.inject`（宿主侧）：侧聊写入边界与侧聊引用注入
 - `agent/pre-step`（宿主侧）：主对话引用的投递（追加到本次请求的 `messages`）
 - `ctx.webServer.register`：宿主路由（不带 `auth` 时默认 `required`，由 DSH 的接入层判定身份）

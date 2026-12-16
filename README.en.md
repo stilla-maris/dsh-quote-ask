@@ -44,12 +44,15 @@ and exactly where your selection came from.
 - **Clean UI**: the side chat starts blank; the composer sits at the bottom like
   a normal conversation. No side-chat-in-side-chat: selecting inside a side chat
   only appends to that same side chat.
-- **Automatic side-chat titles**: the side-panel tab shows an unprefixed title —
-  the main conversation's title for a brand-new side chat, then a compact
-  `<keyword>相关<intent>` topic after the first question (e.g. `getline相关举例`
-  for a quoted `getline(cin, s)` plus "举个例子"). The stored session name still
-  carries the `侧聊·` prefix, though the left list no longer shows side chats
-  (1.2.5). Titles recovered from old side chats are upgraded once at startup.
+- **Model-generated side-chat titles**: the side-panel tab shows an unprefixed
+  title — the main conversation's title for a brand-new side chat; after the
+  first round's answer ends, the Host asks the side chat's own model route for a
+  short title in the main-title style (about 5 words / 10 CJK characters) from
+  this round's quote, question and assistant answer (capped at 4 KB). The
+  stored session name carries the `侧聊·` prefix and the left list still hides
+  side chats (1.2.5). A failed or empty model result falls back to the old
+  deterministic title; later rounds never rewrite it, and titles recovered from
+  old side chats are upgraded once at startup.
 - **Exact quote anchors**: DOM node key, turn, character offsets, surrounding
   text, and full message text are captured, so repeated words are resolved to
   the exact occurrence.
@@ -80,7 +83,9 @@ and exactly where your selection came from.
 - **Side chats survive restarts**: open fork side chats (and their titles/quotes)
   are restored after a DSH restart; they are cleaned up only when you close the
   tab. A page reload (`Ctrl+R`) also keeps them.
-- **Local only**: no network requests, no telemetry.
+- **Only the conversation's own model route**: apart from one extra title
+  request via the side chat's provider/model after the first round, the plugin
+  makes no network requests; no telemetry, no extra account.
 
 ## Requirements
 
@@ -114,7 +119,8 @@ $dsh = "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\ds
 
 Usage: open a conversation, select text, right-click → “在侧边聊天中提问”
 (Ask in side chat), and use the right-sidebar tab; the start page also has 「侧聊」.
-Close the tab to clean up.
+After the first answer ends, the tab title is replaced by a model-generated
+short title. Close the tab to clean up.
 
 ## Uninstall
 
@@ -140,9 +146,12 @@ Then fully quit and relaunch DSH. Your main conversations are untouched.
 Quotes and the write boundary are appended locally as hidden context user
 messages after the fork prefix (no `context.md`, no system-prompt injection), so
 the model inherits the main conversation exactly as a normal forked DSH
-conversation would. The plugin itself makes no network requests. On close it
-deletes the `side_chat/<id>/` folder, plugin marker/journal, the child session
-log, projection cache, spill data, browser draft, and the cleanup proof. Open
+conversation would. Its only extra request is the side-chat title call: after
+the first round ends it sends that round's quote, question and assistant answer
+(bounded to 4096 bytes, never inherited history) through the side chat's own
+provider/model. There is no telemetry. On close it deletes the `side_chat/<id>/`
+folder, plugin marker/journal, the child session log, projection cache, spill
+data, browser draft, and the cleanup proof. Open
 side chats survive a DSH restart and are removed only when their tab is closed.
 The main conversation and main workspace are never modified. See
 [docs/cleanup-and-compatibility.md](docs/cleanup-and-compatibility.md) for the

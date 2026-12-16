@@ -19,9 +19,9 @@ DSH Desktop 插件。主对话里选中文字 → 右键 →「在侧边聊天�
 
 | 文件 | 职责 |
 |---|---|
-| `lib/index.js` (~92KB) | 宿主：`/dsh-quote-ask/*` 路由、fork、清理、标题生成（L764/L783/L812） |
-| `lib/client/index.js` (~152KB / 3418 行) | 浏览器端：模块工厂、右侧栏 tab、右键菜单、引用 chip、标签栏滚动条 |
-| `test/verify.mjs` | 契约测试：假 DOM、标题规则、清理断言 |
+| `lib/index.js` (~100KB) | 宿主：`/dsh-quote-ask/*` 路由、fork、清理、侧聊标题（LLM 生成 + 确定性兜底） |
+| `lib/client/index.js` (~156KB / 3571 行) | 浏览器端：模块工厂、右侧栏 tab、右键菜单、引用 chip、标签栏滚动条 |
+| `test/verify.mjs` | 契约测试：假 DOM、标题规则/LLM 标题契约、清理断言 |
 | `scripts/check.mjs` | 语法 + 契约测试总入口（交付前必跑） |
 | `docs/architecture.md` | 设计说明 |
 | `docs/cleanup-and-compatibility.md` | 清理与兼容性 |
@@ -53,4 +53,4 @@ DSH Desktop 插件。主对话里选中文字 → 右键 →「在侧边聊天�
 
 ## 发布
 
-GitHub `stilla-maris/dsh-quote-ask`；线上最新 v1.0.0，本地 1.2.5 未发布（1.2.1 起适配 DSH 0.3.0-rc.1）。流程见 `RELEASING.md`。
+GitHub `stilla-maris/dsh-quote-ask`；线上最新 v1.0.0，本地 1.2.6 未发布（1.2.1 起适配 DSH 0.3.0-rc.1）。流程见 `RELEASING.md`。

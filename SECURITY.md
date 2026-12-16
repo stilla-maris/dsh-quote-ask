@@ -2,9 +2,11 @@
 
 ## Scope
 
-`dsh-quote-ask` is a local DSH Desktop plugin. It has no network access, no
-telemetry, and no credential handling. The Host half does read and delete files
-under the DSH data directory, so cleanup and path-safety bugs are in scope.
+`dsh-quote-ask` is a local DSH Desktop plugin. Its only network request is the
+side-chat title call, sent after the first round through that side chat's own
+model route; there is no telemetry and no credential handling. The Host half
+does read and delete files under the DSH data directory, so cleanup and
+path-safety bugs are in scope.
 
 ## Reporting a vulnerability
 

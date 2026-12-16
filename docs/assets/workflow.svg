@@ -61,5 +61,5 @@
   <text x="680" y="438" fill="#64748B" font-family="Segoe UI, Arial, sans-serif" font-size="13">界面不显示继承的历史消息</text>
   <text x="680" y="462" fill="#64748B" font-family="Segoe UI, Arial, sans-serif" font-size="13">关闭标签页 → 会话、日志、缓存、草稿全部删除</text>
 
-  <text x="60" y="536" fill="#475569" font-family="Segoe UI, Arial, sans-serif" font-size="13">MIT licensed · desktop-only DSH plugin · no network access</text>
+  <text x="60" y="536" fill="#475569" font-family="Segoe UI, Arial, sans-serif" font-size="13">MIT licensed · desktop-only DSH plugin · side-chat title calls its own model route</text>
 </svg>

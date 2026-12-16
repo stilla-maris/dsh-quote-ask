@@ -888,6 +888,91 @@ async function main() {
   await assert.rejects(clientTest.openSideChatFromGuide(clientCtx, MAIN_SESSION_ID, () => {}), /boom/, 'guard released after a failed click')
   globalThis.fetch = realFetch
 
+  // 1.2.6 — title generation waits for the first round's answer to finish, then
+  // asks for the LLM title exactly once (later rounds never rewrite it).
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const entriesNow = JSON.parse(globalThis.window.localStorage.getItem('dsh-quote-ask.sessions.v1') || '{}')
+  const firstSessionId = Object.keys(entriesNow).find((id) => id.startsWith('session-dddd'))
+  assert.ok(firstSessionId !== undefined, 'first side chat entry exists')
+  assert.ok(sideTitleCalls.some((body) => body.sideChatId === entriesNow[firstSessionId].sideChatId && body.mode === 'llm'), 'initial idle probe used the mode:llm route')
+  assert.equal(entriesNow[firstSessionId].titleAutoDone, false, 'an unanswered side chat has no title yet')
+  const probeCalls = sideTitleCalls.length
+  sideTitleReply = (body) => body.sideChatId === entriesNow[firstSessionId].sideChatId
+    ? { ok: true, title: 'getline 输入示例', questionFound: true, answerFound: true, complete: true, source: 'llm' }
+    : { ok: true, title: '', questionFound: false, answerFound: false, complete: false, source: 'none' }
+  setTitleRunning(firstSessionId, true)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(sideTitleCalls.length, probeCalls, 'no title request while the first answer is still running')
+  setTitleRunning(firstSessionId, false)
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(sideTitleCalls.length, probeCalls + 1, 'one title request after the round completes')
+  assert.equal(sideTitleCalls.at(-1).mode, 'llm', 'the round-complete request asks the Host for the LLM title')
+  const titledEntries = JSON.parse(globalThis.window.localStorage.getItem('dsh-quote-ask.sessions.v1') || '{}')
+  assert.equal(titledEntries[firstSessionId].title, 'getline 输入示例', 'the LLM title becomes the tab title')
+  assert.equal(titledEntries[firstSessionId].sessionTitle, '侧聊·getline 输入示例', 'the session is renamed with the 侧聊· prefix')
+  assert.equal(titledEntries[firstSessionId].titleAutoDone, true, 'the one-shot latch is set')
+  assert.equal(titleHooks.display(titledEntries[firstSessionId]), 'getline 输入示例', 'tab display keeps the unprefixed title')
+  assert.ok(titleSnapshot(firstSessionId).releases >= 1, 'the finished watcher released its session reference')
+  // Another round on the same side chat must not rewrite the title.
+  setTitleRunning(firstSessionId, true)
+  setTitleRunning(firstSessionId, false)
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(sideTitleCalls.length, probeCalls + 1, 'later rounds never request another title')
+  assert.equal(titleSnapshot(firstSessionId).listeners.size, 0, 'the finished watcher unsubscribed')
+
+  // Resume after reload: an unlatched side chat whose first round already ended
+  // gets its title from the initial idle probe.
+  const resumeSessionId = 'session-ffffffff-ffff-4fff-8fff-ffffffffffff'
+  const resumeSideChatId = '44444444-4444-4444-8444-444444444444'
+  const resumeEntries = JSON.parse(globalThis.window.localStorage.getItem('dsh-quote-ask.sessions.v1') || '{}')
+  resumeEntries[resumeSessionId] = {
+    ...resumeEntries[firstSessionId],
+    sessionId: resumeSessionId,
+    sideChatId: resumeSideChatId,
+    title: '主标题',
+    sessionTitle: '侧聊·主标题',
+    titleAutoDone: false,
+    quotes: [],
+  }
+  globalThis.window.localStorage.setItem('dsh-quote-ask.sessions.v1', JSON.stringify(resumeEntries))
+  const previousReply = sideTitleReply
+  sideTitleReply = (body) => body.sideChatId === resumeSideChatId
+    ? { ok: true, title: '恢复后的标题', questionFound: true, answerFound: true, complete: true, source: 'llm' }
+    : previousReply(body)
+  titleHooks.resume(clientCtx)
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  const resumeProbes = sideTitleCalls.filter((body) => body.sideChatId === resumeSideChatId)
+  assert.equal(resumeProbes.length, 1, 'resume probes the restored chat once')
+  assert.equal(resumeProbes[0].mode, 'llm', 'resume uses the LLM title route')
+  const resumedEntry = JSON.parse(globalThis.window.localStorage.getItem('dsh-quote-ask.sessions.v1') || '{}')[resumeSessionId]
+  assert.equal(resumedEntry.title, '恢复后的标题', 'resume applies the LLM title')
+  assert.equal(resumedEntry.titleAutoDone, true, 'resume latches the one-shot title')
+
+  // Old-title migration keeps using the deterministic route (no mode -> no LLM).
+  const legacySessionId = 'session-12121212-1212-4121-8121-121212121212'
+  const legacySideChatId = '55555555-5555-4555-8555-555555555555'
+  const legacyEntries = JSON.parse(globalThis.window.localStorage.getItem('dsh-quote-ask.sessions.v1') || '{}')
+  legacyEntries[legacySessionId] = {
+    ...legacyEntries[resumeSessionId],
+    sessionId: legacySessionId,
+    sideChatId: legacySideChatId,
+    title: '侧聊·主标题 · 旧问题',
+    sessionTitle: '',
+    titleAutoDone: true,
+    quotes: [],
+  }
+  globalThis.window.localStorage.setItem('dsh-quote-ask.sessions.v1', JSON.stringify(legacyEntries))
+  const replyBeforeLegacy = sideTitleReply
+  sideTitleReply = (body) => body.sideChatId === legacySideChatId
+    ? { ok: true, title: '旧标题升级', questionFound: true, answerFound: true, complete: true, source: 'deterministic' }
+    : replyBeforeLegacy(body)
+  const beforeLegacy = sideTitleCalls.length
+  await titleHooks.upgradeLegacy(clientCtx)
+  assert.equal(sideTitleCalls.length, beforeLegacy + 1, 'legacy upgrade calls the title route once')
+  assert.equal('mode' in sideTitleCalls.at(-1), false, 'legacy upgrade omits mode: deterministic, no LLM')
+  const legacyEntry = JSON.parse(globalThis.window.localStorage.getItem('dsh-quote-ask.sessions.v1') || '{}')[legacySessionId]
+  assert.equal(legacyEntry.title, '旧标题升级', 'legacy title is upgraded deterministically')
+
   rmSync(TMP_HOME, { recursive: true, force: true })
   console.log('ALL CHECKS PASSED')
   if (logs.length > 0) console.log('host warnings: ' + logs.join(' | '))
