@@ -1296,6 +1296,54 @@ async function main() {
     assert.ok((scroller2.listeners.get('pointerdown') ?? []).length >= 1, 'the strip listens for gap presses')
     assert.equal(tabA.style.width, undefined, 'an untouched tab keeps the DSH default width')
     assert.equal(scrollbar.rail().style.display, 'none', 'rail is hidden without overflow; gaps still work')
+
+    // Drag gap1 40px right: the left tab follows the pointer, the right tab
+    // gives up the same delta (clamped to 80px).
+    const calls = { prevent: 0, stop: 0 }
+    scroller2.dispatch('pointerdown', {
+      target: gap1, button: 0, clientX: 500, pointerId: 21,
+      preventDefault() { calls.prevent += 1 }, stopPropagation() { calls.stop += 1 },
+    })
+    assert.equal(calls.prevent, 1, 'gap press prevents the default (no text selection)')
+    assert.equal(calls.stop, 1, 'gap press stops propagation (no tab activation / tab drag)')
+    assert.equal(globalThis.document.body.style.userSelect, 'none', 'text selection is off while resizing')
+    assert.equal(globalThis.document.body.style.cursor, 'col-resize', 'column-resize cursor while dragging')
+    for (const handler of windowListeners.get('pointermove') ?? []) handler({ pointerId: 21, clientX: 540, preventDefault() {} })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(tabA.style.width, '140px', 'dragging the gap 40px right widens the left tab to 140px')
+    assert.equal(tabA.style.minWidth, '140px', 'min-width is overridden along with width')
+    assert.equal(tabA.style.maxWidth, '140px', 'dockkit max-width:170px is overridden')
+    assert.equal(tabA.style.flex, '0 0 auto', 'flex is pinned so flex-shrink cannot undo the width')
+    assert.equal(tabA.style.boxSizing, 'border-box', 'the inline px is the outer box that was measured')
+    assert.equal(tabB.style.width, '80px', 'the right tab shrinks by the same delta and clamps at 80px')
+    assert.equal(tabC.style.width, undefined, 'the far tab is untouched')
+    assert.equal(tabA.getAttribute('data-dsh-quote-ask-tab-resized'), '', 'the resized tab is marked')
+    assert.equal(tabA.querySelector('[data-dsh-quote-ask-tab-title]').textContent, 'getline相关举例', 'the title span stays inside the wider tab')
+    assert.equal(scrollbar.rail().style.display, 'none', 'no overflow yet, so the rail stays hidden')
+
+    // A wider tab makes the strip overflow: the next sync updates the rail and
+    // thumb for the new scrollWidth (sync is scheduled from the drag move).
+    scroller2.scrollWidth = 500
+    for (const handler of windowListeners.get('pointermove') ?? []) handler({ pointerId: 21, clientX: 590, preventDefault() {} })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    syncFakeWidths()
+    assert.equal(tabA.style.width, '190px', 'a further 50px drag reaches 190px')
+    assert.equal(tabB.style.width, '80px', 'the clamped right tab stays at 80px')
+    assert.equal(scrollbar.rail().style.display, 'block', 'rail resyncs and shows when the wider tabs overflow')
+    assert.equal(scrollbar.rail().style.width, '396px', 'rail width follows the scroller after resize')
+    assert.equal(Number.parseInt(scrollbar.thumb().style.width, 10), 316, 'thumb width is recomputed for the new scrollWidth')
+
+    for (const handler of windowListeners.get('pointerup') ?? []) handler({ pointerId: 21 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(globalThis.document.body.style.userSelect, '', 'text selection style restored after release')
+    assert.equal(globalThis.document.body.style.cursor, '', 'cursor restored after release')
+    const storedWidths = JSON.parse(globalThis.window.localStorage.getItem(resize.storageKey))
+    assert.equal(storedWidths['tab-a'], 190, 'tab-a width persisted by tab id')
+    assert.equal(storedWidths['tab-b'], 80, 'tab-b width persisted by tab id')
+    assert.equal(storedWidths['tab-c'], undefined, 'untouched tab is not persisted')
+    const beforeMove = tabA.style.width
+    for (const handler of windowListeners.get('pointermove') ?? []) handler({ pointerId: 21, clientX: 900, preventDefault() {} })
+    assert.equal(tabA.style.width, beforeMove, 'pointermove after release no longer changes widths')
   }
   const forkCalls = []
   const createCalls = []
