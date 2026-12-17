@@ -383,6 +383,13 @@ async function main() {
   assert.equal(injectedText.includes('anchor'), false, 'the footer no longer points at anchor details')
   assert.ok(injectedText.length < 800, 'the injected payload is much shorter than the stored anchor')
   assert.ok(injectedText.length < longMessageText.length / 10, 'the injected payload is far shorter than the full message text')
+  // 1.2.12 — this request says this round's new quotes are the primary basis,
+  // everything earlier is ordinary context, and the claim is scoped to its turn.
+  assert.ok(injectedText.includes('本轮新增引用是本轮回答的主要依据'), 'main round instruction names the primary basis')
+  assert.ok(injectedText.includes('此前所有引用块、对话与回答都只是普通上下文'), 'earlier quotes and answers are ordinary context')
+  assert.ok(injectedText.includes('冲突时以本轮引用为准'), 'conflicts favour this round quotes')
+  assert.ok(injectedText.includes('本轮新增引用共 1 条'), 'main round instruction carries the new count')
+  assert.ok(injectedText.includes('只对第 1 轮有效'), 'main round instruction is scoped to payload.turn')
   const afterStepOne = await callRoute(routes, 'main-quotes-list', { mainSessionId: MAIN_SESSION_ID })
   assert.equal(afterStepOne.body.quotes.length, 1, 'quote stays listed for the active turn')
 
@@ -398,6 +405,17 @@ async function main() {
 
   const afterTurn = await callRoute(routes, 'end-main-quotes', { mainSessionId: MAIN_SESSION_ID })
   assert.equal(afterTurn.status, 200, 'end-main-quotes route stays available')
+
+  // 1.2.12 — a human turn with no new main quote adds no priority instruction;
+  // the earlier round's message was scoped to its own turn, so old quotes are
+  // never passed off as this round's basis.
+  const quietQuestion = humanMessage('没有新引用的追问')
+  const quietStep = await preStep[0](
+    { agent: mainAgent, turn: 8, step: 1, signal: { aborted: false }, messages: [quietQuestion] },
+    async () => ({ kind: 'accept', messages: [quietQuestion] }),
+  )
+  assert.equal(quietStep.messages.length, 1, 'no new quote: no priority instruction is added')
+  assert.equal(quietStep.messages[0], quietQuestion, 'no new quote: the question is delivered untouched')
 
   // An aborted step must not consume the queue (R2): the quote stays pending so
   // the next real step can still deliver it.
@@ -431,6 +449,11 @@ async function main() {
   assert.equal(humanStep.messages.length, 2, 'human turn receives the held quote')
   assert.equal(humanStep.messages[1].source.kind, 'dsh-quote-ask', 'held quote is delivered as plugin context')
   assert.ok(humanStep.messages[1].content[0].text.includes('没有捕获定位信息'), 'a null anchor gets the short fallback hint')
+  const humanStepText = humanStep.messages[1].content[0].text
+  assert.ok(humanStepText.includes('本轮新增引用共 1 条'), 'the next quoted turn reports only its own new quote')
+  assert.ok(humanStepText.includes('abort probe fragment'), 'the held new quote reaches the model')
+  assert.equal(humanStepText.includes('csc x dx'), false, 'an older quote is not re-listed as this round basis')
+  assert.ok(humanStepText.includes('只对第 4 轮有效'), 'the new turn scopes its instruction to its own turn')
   assert.equal(hooks.readMainQuoteState(MAIN_SESSION_ID).pending.length, 0, 'human turn consumes the queue')
 
   // A payload without `messages` (or with an empty array) still delivers, because
@@ -601,6 +624,7 @@ async function main() {
   assert.equal(marker.sideDir, workspace, 'marker records the output folder')
   assert.equal(marker.quotes.length, 1, 'marker keeps the initial quote')
   assert.equal(marker.quotes[0].anchor.charStart, 12, 'marker keeps the anchor')
+  assert.deepEqual(marker.roundConsumed, [], 'the initial quote is new in the first round (1.2.12)')
 
   liveSessions.set(CHILD_SESSION_ID, makeSession(CHILD_SESSION_ID, MAIN_CWD))
   writeProjectionCache(CHILD_SESSION_ID, MAIN_CWD)
@@ -711,6 +735,7 @@ async function main() {
   const appended = await callRoute(routes, 'append-quote', { sideChatId, quote: '第二条引用片段' })
   assert.equal(appended.status, 200, 'append-quote status')
   assert.equal(appended.body.quoteCount, 2, 'second quote stored')
+  assert.equal(appended.body.roundAddedCount, 2, 'initial quote + append before the first question are both this round new')
   assert.equal(injected.filter((item) => item.sessionId === CHILD_SESSION_ID).length, 3, 'new quote injected as context')
   assert.equal(existsSync(join(SIDE_ROOT, sideChatId, 'context.md')), false, 'append never writes context.md')
 
