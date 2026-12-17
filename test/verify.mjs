@@ -2008,6 +2008,9 @@ async function main() {
     assert.ok(quoteClientSource.includes('installMainScrollAnchor(ctx)'), 'the main scroll anchor is installed by apply()')
     assert.ok(quoteClientSource.includes("scroller.querySelector('[data-chat-following-tail]')"), 'the anchor reads the following-tail marker of DSH')
     assert.ok(quoteClientSource.includes('caretRangeFromPoint'), 'the centre line is found with a caret probe')
+    assert.ok(quoteClientSource.includes("scroller.querySelector('[data-chat-flow]')"), '1.2.14: the message column is observed for the same-frame reflow')
+    assert.ok(quoteClientSource.includes('flowColumnWidth'), '1.2.14: the column width is tracked so height-only changes still never compensate')
+    assert.ok(quoteClientSource.includes('else if (reflowed) compensate()'), '1.2.14: a same-frame column reflow compensates again while the anchor is locked')
   }
 
   {
@@ -2205,6 +2208,111 @@ async function main() {
     fakeDom.document.createRange = originalCreateRange
     delete fakeDom.document.caretRangeFromPoint
   }
+
+  // 1.2.14 — DSH publishes its width CSS variables from its own ResizeObserver
+  // callbacks, which can run after ours in the same frame: the message column
+  // reflows once more after our first compensation. The column is observed too,
+  // so that second resize observation compensates the same locked anchor again
+  // before the frame is painted (the 1.2.13 jitter was a one-frame lag).
+  {
+    const scrollAnchor = clientTest.scrollAnchor()
+    const Element = fakeDom.Element
+    const body = fakeDom.document.body
+    const chatContent = new Element('div')
+    chatContent.setAttribute('data-conversation-content', '')
+    chatContent.setAttribute('data-conversation-region', 'chat')
+    chatContent.setAttribute('data-conversation-session', 'session-scroll-anchor-3')
+    const scroller = new Element('div')
+    scroller.setAttribute('data-conversation-scroll', '')
+    scroller.clientWidth = 600
+    scroller.clientHeight = 400
+    scroller.scrollHeight = 2000
+    scroller.scrollTop = 800
+    scroller.rect = { left: 100, top: 100, right: 700, bottom: 500, width: 600, height: 400 }
+    chatContent.appendChild(scroller)
+    body.appendChild(chatContent)
+    const flow = new Element('div')
+    flow.setAttribute('data-chat-flow', '')
+    flow.rect = { left: 150, top: 100, right: 550, bottom: 1900, width: 400, height: 1800 }
+    scroller.appendChild(flow)
+    const anchorText = { nodeType: 3, data: 'the line the reader is looking at', parentElement: flow }
+    const layout = { anchorTop: 1000 }
+    let caretCalls = 0
+    const originalCreateRange = fakeDom.document.createRange
+    fakeDom.document.createRange = () => {
+      let node = null
+      return {
+        setStart(value) { node = value },
+        setEnd() {},
+        getClientRects() {
+          if (node !== anchorText) return []
+          return [{ top: scroller.rect.top + layout.anchorTop - scroller.scrollTop, height: 20 }]
+        },
+        getBoundingClientRect() { return { top: 0, height: 0, width: 0 } },
+      }
+    }
+    fakeDom.document.caretRangeFromPoint = () => {
+      caretCalls += 1
+      return { startContainer: anchorText, startOffset: 9 }
+    }
+    const observerFor = () => resizeObservers.find((item) => item.targets.has(scroller))
+    const triggerResize = () => {
+      const observer = observerFor()
+      assert.ok(observer, 'the main scroller is observed by a ResizeObserver')
+      observer.callback([])
+    }
+
+    scrollAnchor.sync()
+    let anchorState = scrollAnchor.state()
+    assert.equal(anchorState.snapshot.mode, 'center', '1.2.14 fixture: two viewports above the floor uses the centre line')
+    assert.equal(anchorState.snapshot.anchorTop, 300, '1.2.14 fixture: the anchor is the text line at screen top 300')
+    assert.ok(observerFor().targets.has(flow), '1.2.14: the [data-chat-flow] message column is observed alongside the scroller')
+    const lockedAnchor = anchorState.snapshot.anchor
+
+    // Frame 1, RO pass 1: the scroller narrowed, but DSH has not published its
+    // new column width yet; the text has not reflowed so the anchor is still put.
+    scroller.clientWidth = 520
+    triggerResize()
+    assert.equal(scroller.scrollTop, 800, '1.2.14 pass 1: no reflow yet, so the anchor stays exactly where it was')
+    assert.equal(scrollAnchor.state().locked.mode, 'center', 'the width change locks the anchor before the second pass')
+    assert.equal(caretCalls, 1, '1.2.14 pass 1: locking measures the locked anchor, never re-probes the centre')
+
+    // Same frame, RO pass 2: DSH's width variable reflowed the column (400 -> 340)
+    // and pushed the anchored line down 120px. No scroller width change here.
+    flow.rect.width = 340
+    flow.rect.right = 150 + 340
+    layout.anchorTop = 1120
+    scroller.scrollHeight = 2120
+    triggerResize()
+    assert.equal(scroller.scrollTop, 920, '1.2.14 pass 2: the same-frame column reflow is compensated immediately (no one-frame lag)')
+    assert.equal(caretCalls, 1, '1.2.14 pass 2: the locked anchor is re-measured, not re-picked')
+    assert.equal(scrollAnchor.state().locked.anchor, lockedAnchor, '1.2.14 pass 2: the same anchor object survives the second resize observation')
+
+    // Frame 2: width change in pass 1, then another width-variable reflow in pass 2.
+    scroller.clientWidth = 480
+    triggerResize()
+    assert.equal(scroller.scrollTop, 920, '1.2.14 frame 2 pass 1: the already-anchored line is left alone')
+    flow.rect.width = 300
+    flow.rect.right = 150 + 300
+    layout.anchorTop = 1250
+    scroller.scrollHeight = 2250
+    triggerResize()
+    assert.equal(scroller.scrollTop, 1050, '1.2.14 frame 2 pass 2: the anchor is back at screen top 300 (920 + 430 - 300)')
+    assert.equal(caretCalls, 1, '1.2.14: still no centre probe during the drag')
+    assert.equal(scrollAnchor.state().locked.anchor, lockedAnchor, '1.2.14: still the one locked anchor object')
+
+    // Settle verifies once, leaves the anchor exactly there and only then re-picks.
+    scrollAnchor.settle()
+    assert.equal(scroller.scrollTop, 1050, '1.2.14 settle: verify leaves the anchor exactly where it is')
+    assert.equal(scrollAnchor.state().locked, null, '1.2.14 settle: the drag lock is released')
+    assert.equal(caretCalls, 2, '1.2.14 settle: the centre is probed again only after the drag settles')
+    assert.equal(scrollAnchor.state().snapshot.anchorTop, 300, '1.2.14 settle: the recaptured snapshot sees the anchor at screen top 300')
+
+    fakeDom.document.createRange = originalCreateRange
+    delete fakeDom.document.caretRangeFromPoint
+    chatContent.remove()
+  }
+
 
   rmSync(TMP_HOME, { recursive: true, force: true })
   console.log('ALL CHECKS PASSED')
