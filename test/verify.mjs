@@ -2308,11 +2308,102 @@ async function main() {
     assert.equal(caretCalls, 2, '1.2.14 settle: the centre is probed again only after the drag settles')
     assert.equal(scrollAnchor.state().snapshot.anchorTop, 300, '1.2.14 settle: the recaptured snapshot sees the anchor at screen top 300')
 
+    // 1.2.14: a scroller remount (conversation switched) must drop the old
+    // message column from the observer too, not only the old scroller.
+    const nextContent = new Element('div')
+    nextContent.setAttribute('data-conversation-content', '')
+    nextContent.setAttribute('data-conversation-region', 'chat')
+    nextContent.setAttribute('data-conversation-session', 'session-scroll-anchor-3b')
+    const nextScroller = new Element('div')
+    nextScroller.setAttribute('data-conversation-scroll', '')
+    nextScroller.clientWidth = 700
+    nextScroller.clientHeight = 400
+    nextScroller.scrollHeight = 2000
+    nextScroller.scrollTop = 800
+    nextScroller.rect = { left: 100, top: 100, right: 800, bottom: 500, width: 700, height: 400 }
+    nextContent.appendChild(nextScroller)
+    body.appendChild(nextContent)
+    const nextFlow = new Element('div')
+    nextFlow.setAttribute('data-chat-flow', '')
+    nextFlow.rect = { left: 150, top: 100, right: 650, bottom: 1900, width: 500, height: 1800 }
+    nextScroller.appendChild(nextFlow)
+    scrollAnchor.sync()
+    const nextObserver = resizeObservers.find((item) => item.targets.has(nextScroller))
+    assert.ok(nextObserver, '1.2.14: sync attaches the replacement scroller')
+    assert.equal(nextObserver.targets.has(scroller), false, '1.2.14: the replaced scroller is no longer observed')
+    assert.equal(nextObserver.targets.has(flow), false, '1.2.14: the old message column is no longer observed after the scroller is replaced')
+    assert.equal(nextObserver.targets.has(nextFlow), true, '1.2.14: the replacement message column is observed')
+    nextContent.remove()
+
     fakeDom.document.createRange = originalCreateRange
     delete fakeDom.document.caretRangeFromPoint
     chatContent.remove()
   }
 
+  {
+    // 1.2.14 bottom mode: a same-frame column reflow is compensated too, while a
+    // height-only change during the locked episode still never writes scrollTop.
+    const scrollAnchor = clientTest.scrollAnchor()
+    const Element = fakeDom.Element
+    const body = fakeDom.document.body
+    const chatContent = new Element('div')
+    chatContent.setAttribute('data-conversation-content', '')
+    chatContent.setAttribute('data-conversation-region', 'chat')
+    chatContent.setAttribute('data-conversation-session', 'session-scroll-anchor-4')
+    const scroller = new Element('div')
+    scroller.setAttribute('data-conversation-scroll', '')
+    scroller.clientWidth = 600
+    scroller.clientHeight = 400
+    scroller.scrollHeight = 2000
+    scroller.scrollTop = 1500
+    scroller.rect = { left: 100, top: 100, right: 700, bottom: 500, width: 600, height: 400 }
+    chatContent.appendChild(scroller)
+    body.appendChild(chatContent)
+    const flow = new Element('div')
+    flow.setAttribute('data-chat-flow', '')
+    flow.rect = { left: 150, top: 100, right: 550, bottom: 1900, width: 400, height: 1800 }
+    scroller.appendChild(flow)
+    const observerFor = () => resizeObservers.find((item) => item.targets.has(scroller))
+    const triggerResize = () => {
+      const observer = observerFor()
+      assert.ok(observer, 'the main scroller is observed by a ResizeObserver')
+      observer.callback([])
+    }
+
+    scrollAnchor.sync()
+    assert.equal(scrollAnchor.state().snapshot.mode, 'bottom', '1.2.14 bottom fixture: 100px above the floor is the bottom screen')
+    scroller.clientWidth = 520
+    triggerResize()
+    assert.equal(scroller.scrollTop, 1500, '1.2.14 bottom pass 1: no reflow yet, the bottom gap is still 100px')
+    assert.equal(scrollAnchor.state().locked.mode, 'bottom', 'the width change locks the bottom gap')
+    flow.rect.width = 340
+    flow.rect.right = 150 + 340
+    scroller.scrollHeight = 2120
+    triggerResize()
+    assert.equal(scroller.scrollTop, 1620, '1.2.14 bottom pass 2: the same-frame reflow keeps the 100px bottom gap (1720 - 100)')
+    // Height-only change while locked: the column width is unchanged, so the
+    // 1.2.13 rule (height-only changes never compensate) still holds.
+    scroller.clientHeight = 300
+    scroller.rect = { left: 100, top: 100, right: 700, bottom: 400, width: 600, height: 300 }
+    triggerResize()
+    assert.equal(scroller.scrollTop, 1620, '1.2.14: a height-only resize during a locked episode never writes scrollTop')
+    assert.ok(scrollAnchor.state().locked !== null, '1.2.14: the height-only observation keeps the lock')
+    flow.rect.width = 300
+    flow.rect.right = 150 + 300
+    scroller.scrollHeight = 2200
+    triggerResize()
+    assert.equal(scroller.scrollTop, 1800, '1.2.14 bottom: another column reflow keeps the 100px bottom gap (1900 - 100)')
+    scrollAnchor.settle()
+    assert.equal(scroller.scrollTop, 1800, '1.2.14 bottom settle: verify leaves the anchor exactly where it is')
+    assert.equal(scrollAnchor.state().locked, null, '1.2.14 bottom settle: the lock is released')
+    assert.equal(scrollAnchor.state().snapshot.mode, 'bottom', '1.2.14 bottom settle: the recaptured snapshot is still bottom mode')
+    scroller.clientHeight = 400
+    scroller.rect = { left: 100, top: 100, right: 700, bottom: 500, width: 600, height: 400 }
+    triggerResize()
+    assert.equal(scroller.scrollTop, 1800, '1.2.14: a height-only resize after settle never writes scrollTop either')
+    assert.equal(scrollAnchor.state().locked, null, '1.2.14: a height-only resize does not start a new lock')
+    chatContent.remove()
+  }
 
   rmSync(TMP_HOME, { recursive: true, force: true })
   console.log('ALL CHECKS PASSED')
