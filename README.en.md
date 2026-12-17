@@ -80,6 +80,27 @@ and the exact excerpt you selected.
 - **Deletion is real**: removing a quote updates the marker and the pending list
   immediately, so the next turn no longer sees it (quotes already injected into
   a fork history cannot be edited out; re-adding restores them).
+ - **This round's quotes come first (1.2.12)**: before every question the Host
+   tells the model which quotes are new for this round — the main conversation's
+   pending quotes, or the side-chat quotes added since the previous human
+   question (initial quotes and pre-question additions count for the first
+   round). This round's new quotes are the primary basis for the answer; every
+   earlier quote block, message and answer is ordinary context, and conflicts
+   go to this round's quotes. The instruction is valid only for its
+   `payload.turn`: on a later round with no new quotes the side chat explicitly
+   says there are no new quotes, the main conversation adds no instruction, and
+   old quotes are not passed off as the new round's basis. Deleting a quote from
+   this round drops it from the count; several additions in one round accumulate.
+ - **Side-chat quote count (1.2.12)**: after appending a quote to a side chat the
+   toast reads “已添加到侧聊引用（共N条）”, where N is the number of **new quotes
+   in this round** (added since the last question; it restarts at 1 after the
+   question is sent, and initial quotes plus pre-first-question additions count
+   for the first round — so 1 initial quote + 1 append shows 共2条). Deleting a
+   quote from this round lowers N immediately. The “添加到当前侧聊引用” and
+   “添加到侧边聊天引用” menu items no longer show a count (the old number was the
+   total and misled); the “已选文本片段 · N” chip/panel still shows the total
+   active quote list. The `append-quote` response keeps `quoteCount` (total) and
+   adds `roundAddedCount`.
 - **Top tab scrollbar**: when the tab strip holding the 引问 tab overflows, a thin
   scrollbar appears at the **top** of the strip; drag it, click the track to jump,
   or `Shift`+wheel to scroll sideways. The thumb tracks the pointer 1:1 while

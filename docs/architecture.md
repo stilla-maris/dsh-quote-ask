@@ -226,6 +226,27 @@ fire-and-forget 通知，等到前端观察到 `running` 再 POST 回来，队�
   偏移、`nodeKey`/`flowKey` 或完整前后文。主对话引用与侧聊引用共用它，两边同时生效；
   anchor 的存储不变。
 
+## 本轮引用优先与「本轮新增」计数（1.2.12）
+
+`buildQuoteInjectionText(quotes, round)` 仍是主对话与侧聊共用的引用正文格式（原文 + 可选来源 + 前后各 ≤80 字，1.2.7 的瘦身不变）。传了 `round` 时，同一条上下文消息改为「本轮新增引用」：开头写明
+「本轮新增引用是本轮回答的主要依据；此前所有引用块、对话与回答都只是普通上下文（冲突时以本轮引用为准）。」和「本轮新增引用共 N 条」，末尾注明这条约束「只对第 X 轮有效」
+（X = `payload.turn`；缺失时写「紧邻的这一次提问」），之后的轮次里这些引用与其它历史内容一样只是普通上下文。不带 `round` 的调用（侧聊 bind/append 的即时注入）仍是普通引用块，
+所以历史里的旧引用块不会再被当成「本轮」。
+
+- **主对话**：本轮新增 = `main-quotes` 状态里的 `pending`（和 1.2.1 一样）。`agent/pre-step` 只在 step 1 且带真人提问、`pending` 非空时把 `buildQuoteInjectionText(pending, { turn })` 追加到本次请求；
+  无 `pending` 的轮次不追加任何消息，旧消息已按各自的 `payload.turn` 限定，因此不会被误当成新一轮的主要依据。一轮里多次「添加至对话」的引用都进同一个 `pending`，消息里的 N 是它们总数；删掉 pending 里的引用即不再计入。
+- **侧聊**：marker 新增 `roundConsumed`（引用身份 sha256 数组；身份取 `text + anchor.nodeKey/charStart/charEnd`，与 `sameQuoteItem` 相同），记录上一次真人提问时已被用掉的引用。
+  `sideChatRoundNewQuotes(marker)` = 当前 `marker.quotes` 减去 `roundConsumed`。`prepare` 写 `roundConsumed: []`，所以初始引用与首次提问前追加的引用都算第一轮的「本轮新增」；
+  每轮第一次含真人提问的 `agent/pre-step`（step 1）把 fresh 引用作为本轮指令追加到请求里，然后把 `roundConsumed` 设为当前全部引用（用掉）；此后新追加的才进入下一轮。
+- **侧聊无新增的一轮**：`agent/pre-step` 追加一条「本轮没有新增引用：此前所有引用块、对话与回答都只是普通上下文，不要把旧引用当作本轮回答的主要依据…」的说明（也只对 `payload.turn` 这一轮有效）；
+  不列出旧引用、不报 N。这样多轮没有新引用时，旧引用不会因为历史里的「本轮」字样继续被当作主要依据。
+- **删除 / 多次添加 / 计数**：`remove-quote` 从 `marker.quotes` 删除并把 `roundConsumed` 收缩到仍在列表里的身份；本轮新增里删掉的引用自然不再计入，删掉后重新添加算新加入。
+  `append-quote` / `remove-quote` 的响应保留 `quoteCount`（总数），新增 `roundAddedCount`（当前 `sideChatRoundNewQuotes` 的条数）。同一轮多次添加累计；提问（pre-step 消费）后计数归零，下一轮新加从 1 起。
+- **旧 marker**（1.2.12 前写入、没有 `roundConsumed`）：把已有 `quotes` 全部视为已消费的历史引用，只有升级后新加的才算本轮新增——避免把旧引用误报成本轮依据；这些旧侧聊的下一轮会收到无新增说明。
+- **客户端**：侧聊追加成功 toast 改为「已添加到侧聊引用（共N条）」，N 取 `roundAddedCount`（不是总 `quoteCount`；旧 host 无此字段时才回退总数）。
+  右键菜单的「添加到当前侧聊引用」「添加到侧边聊天引用」去掉了原来的 `（N）`（旧 N 是总数，会误导）；引用 chip「已选文本片段 · N」和面板「已选文本片段（N）」仍是当前有效引用清单的总数。
+  主对话 chip 仍来自 `active + pending`（本轮），语义不变。
+
 ## 路由鉴权（1.2.2 修复）
 
 1.2.1 及以前，每条宿主路由的 handler 开头都跑一个自带守卫：向 `connection.requestRejection`
@@ -267,7 +288,7 @@ files/terminal/browser 三条 + 本插件这条（order 40）共四条，默认�
 - `agent/created`（宿主侧，1.2.9）：懒加载恢复的旧侧聊 agent 出现时锁为只读
 - `session/event`（宿主侧，1.2.9）：`permission/preset` / `sandbox/mode` / `approval/policy` → 微任务里重新锁定（DSH 禁止在事件发布期间重入 append）
 - `agent.inject`（宿主侧）：侧聊只读边界与侧聊引用注入
-- `agent/pre-step`（宿主侧）：主对话引用的投递（追加到本次请求的 `messages`）；侧聊只读 fail-closed 门（锁不上就 `reject` 这一步，1.2.9）
+- `agent/pre-step`（宿主侧）：主对话引用的投递（追加到本次请求的 `messages`）；侧聊只读 fail-closed 门（锁不上就 `reject` 这一步，1.2.9）；1.2.12 起还负责本轮引用优先指令（主对话 pending / 侧聊 `roundConsumed` 之后的新增）与侧聊「本轮无新增」说明
 - `conversation.input.permission`（客户端 CSS，1.2.9）：在 `.dsh-quote-ask-conversation` 内按权限按钮的本地化 aria-label 前缀隐藏（主对话的按钮保留）
 - `ctx.webServer.register`：宿主路由（不带 `auth` 时默认 `required`，由 DSH 的接入层判定身份）
 
