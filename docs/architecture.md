@@ -174,8 +174,9 @@ hover/active 只把竖线加粗成中性色（2px×18px，`--dsw-alias-label-sec
 - pointerdown 在 gap 上：`stopPropagation` + `preventDefault`，不碰 tab 自己的 pointerdown（DSH 的拖 tab 排序在 tab chip 上启动），
   也不会触发 tab 激活或文本选择；拖动期间 `document.body.style.userSelect='none'`、`cursor:col-resize`，pointer capture 到 gap。
 - 拖动 gap：`resolveTabResize(startLeft, startRight, dx, leftMax, rightMax)` —— 左 tab 跟指针（`startLeft + dx`），右 tab 让出/接过同样的 delta
-  （`startRight - (left - startLeft)`）。两边下限 80px；**上限是各自 tab 的标题自然宽度**：`fitTabWidth(text) = max(80, ceil(text) + 20)`
-  （20 = dockkit `.tab` 的左右 padding 0 10px；border-box 外框），短标题上限也取 80 保证 min≤max；量不到标题时不设上限。
+  （`startRight - (left - startLeft)`）。两边下限 80px；**上限是各自 tab 完整显示标题所需的宽度**：`fitTabWidth(text) = max(80, ceil(text) + 20 + 30)`
+  （20 = dockkit `.tab` 的左右 padding 0 10px；30 = DSH `.tabTitle` 在 active/hover 时从 `100% - 30px` 就开始渐隐、`.tabClose` 又压住右端 24px，
+  所以要留 30px「mask/close 余量」标题才不会被 DSH 自己的渐隐/关闭按钮盖住；border-box 外框），短标题上限也取 80 保证 min≤max；量不到标题时不设上限。
   谁先到限，另一个只吃实际 delta（总和会变，strip 溢出就滚动）。宽度直接写 inline 到 tab：`width/min-width/max-width = Npx`、
   `flex:0 0 auto`、`box-sizing:border-box`，压过 dockkit 的 `flex:0 1 auto; min-width:80px; max-width:170px`，不改 DSH 的样式表。
 - 标题文本宽度由 `measureTitleTextWidth` 量：优先 `document.createRange()` 选标题内容取 `getBoundingClientRect().width`（标题被 clip 或 tab 已被拖宽时

@@ -1229,13 +1229,14 @@ async function main() {
     assert.equal(typeof resize.fit, 'function', 'the title-fit helper is exposed')
     assert.equal(typeof resize.maxWidth, 'function', 'the per-tab title max helper is exposed')
 
-    // Title-fit width: measured title text + dockkit's 20px tab padding,
-    // rounded up; short titles keep the 80px floor so min <= max.
+    // Title-fit width: measured title text + dockkit's 20px tab padding + the
+    // 30px DSH reserves for its title mask and close button, rounded up; short
+    // titles keep the 80px floor so min <= max.
     assert.equal(resize.fit(0), 80, 'a title shorter than the floor still fits at 80px')
-    assert.equal(resize.fit(37), 80, 'titles below 60px of text keep the 80px minimum')
-    assert.equal(resize.fit(60), 80, '60px of text + 20px padding lands exactly on the floor')
-    assert.equal(resize.fit(100), 120, 'a 100px title needs a 120px border-box tab')
-    assert.equal(resize.fit(120.2), 141, 'fractional text widths round up so no pixel is ellipsized')
+    assert.equal(resize.fit(20), 80, '20px of text + 50px chrome is below the 80px minimum')
+    assert.equal(resize.fit(30), 80, '30px of text + 50px chrome lands exactly on the floor')
+    assert.equal(resize.fit(100), 150, 'a 100px title needs 150px: text + 20 padding + 30 mask/close reserve')
+    assert.equal(resize.fit(120.2), 171, 'fractional text widths round up so no pixel is ellipsized')
     // Clamp takes the tab's own ceiling; without a ceiling only the floor applies.
     assert.equal(resize.clampWidth(1, 200), 80, 'width clamps to the 80px minimum')
     assert.equal(resize.clampWidth(9999, 200), 200, 'width clamps to the tab title-fit maximum')
@@ -1293,11 +1294,11 @@ async function main() {
     strip2.appendChild(scroller2)
     panel2.appendChild(strip2)
 
-    // Title text widths (px) → title-fit max = ceil(text) + 20px tab padding:
-    // tab-a 180→200, tab-b 100→120, tab-c 100→120.
-    const tabA = makeTab('tab-a', 'getline相关举例', 180)
-    const tabB = makeTab('tab-b', 'vector相关举例', 100)
-    const tabC = makeTab('tab-c', 'lambda相关举例', 100)
+    // Title text widths (px) → title-fit max = ceil(text) + 50px (20 padding +
+    // 30 mask/close reserve): tab-a 150→200, tab-b 70→120, tab-c 70→120.
+    const tabA = makeTab('tab-a', 'getline相关举例', 150)
+    const tabB = makeTab('tab-b', 'vector相关举例', 70)
+    const tabC = makeTab('tab-c', 'lambda相关举例', 70)
     const gap1 = makeGap()
     const gap2 = makeGap()
     for (const node of [tabA, gap1, tabB, gap2, tabC]) scroller2.appendChild(node)
@@ -1316,8 +1317,8 @@ async function main() {
     assert.ok((scroller2.listeners.get('pointerdown') ?? []).length >= 1, 'the strip listens for gap presses')
     assert.equal(tabA.style.width, undefined, 'an untouched tab keeps the DSH default width')
     assert.equal(scrollbar.rail().style.display, 'none', 'rail is hidden without overflow; gaps still work')
-    assert.equal(resize.maxWidth(tabA), 200, 'tab-a max is its measured title text (180) + 20px padding')
-    assert.equal(resize.maxWidth(tabB), 120, 'tab-b max is its measured title text (100) + 20px padding')
+    assert.equal(resize.maxWidth(tabA), 200, 'tab-a max is its title text (150) + 20px padding + 30px reserve')
+    assert.equal(resize.maxWidth(tabB), 120, 'tab-b max is its title text (70) + 20px padding + 30px reserve')
     assert.ok((scroller2.listeners.get('dblclick') ?? []).length >= 1, 'the strip listens for double-clicks')
     // A non-quote-ask tab in the same strip falls back to dockkit's own title
     // span; a tab with no title span at all has no measurable ceiling.
@@ -1325,9 +1326,9 @@ async function main() {
     otherTab.setAttribute('data-dockkit-tab', 'tab-other')
     const otherTitle = new Element('span')
     otherTitle.setAttribute('data-dockkit-tab-title', '')
-    otherTitle.scrollWidth = 60
+    otherTitle.scrollWidth = 30
     otherTab.appendChild(otherTitle)
-    assert.equal(resize.maxWidth(otherTab), 80, 'a generic dockkit tab title is measured too (60 + 20 = 80)')
+    assert.equal(resize.maxWidth(otherTab), 80, 'a generic dockkit tab title is measured too (30 + 50 = 80)')
     const bareTab = new Element('div')
     bareTab.setAttribute('data-dockkit-tab', 'tab-bare')
     assert.equal(resize.maxWidth(bareTab), null, 'a tab with no title span has no ceiling')
@@ -1406,9 +1407,9 @@ async function main() {
 
     // A React remount (switching the active tab remounts the strip) hands back
     // fresh elements: widths are re-applied by data-dockkit-tab.
-    const tabA2 = makeTab('tab-a', 'getline相关举例', 180)
-    const tabB2 = makeTab('tab-b', 'vector相关举例', 100)
-    const tabC2 = makeTab('tab-c', 'lambda相关举例', 100)
+    const tabA2 = makeTab('tab-a', 'getline相关举例', 150)
+    const tabB2 = makeTab('tab-b', 'vector相关举例', 70)
+    const tabC2 = makeTab('tab-c', 'lambda相关举例', 70)
     const gap12 = makeGap()
     const gap22 = makeGap()
     for (const node of [tabA2, gap12, tabB2, gap22, tabC2]) node.parentElement = scroller2
@@ -1438,7 +1439,7 @@ async function main() {
     singleScroller.rect = { left: 912, top: 50, width: 400, height: 28 }
     singleScroller.clientWidth = 400
     singleScroller.scrollWidth = 400
-    const singleTab = makeTab('tab-solo', 'getline相关举例', 180)
+    const singleTab = makeTab('tab-solo', 'getline相关举例', 150)
     singleScroller.appendChild(singleTab)
     singlePanel.appendChild(singleScroller)
     panel2.removeAttribute('data-sidebar-right-open')
@@ -1476,11 +1477,11 @@ async function main() {
     assert.equal(tabA2.style.width, '200px', 'precondition: tab-a is at its 200px title-fit width')
     // A shorter title (e.g. the LLM rewrote it after the first answer) lowers
     // the ceiling: sync pulls the old stored width back and persists the clamp.
-    titleA2.scrollWidth = 40 // fit = 80
+    titleA2.scrollWidth = 30 // fit = 80
     scrollbar.sync()
     assert.equal(tabA2.style.width, '80px', 'a shorter title clamps the existing width down to the new title fit')
     assert.equal(JSON.parse(globalThis.window.localStorage.getItem(resize.storageKey))['tab-a'], 80, 'the re-clamped width is persisted')
-    titleA2.scrollWidth = 180 // fit = 200 again
+    titleA2.scrollWidth = 150 // fit = 200 again
     scrollbar.sync()
     assert.equal(tabA2.style.width, '80px', 'a longer title does not grow the tab by itself')
 
@@ -1510,24 +1511,35 @@ async function main() {
     assert.equal(downCalls.stop, 0, 'the resize listener never stops a tab press')
     assert.equal((scroller2.listeners.get('click') ?? []).length, 0, 'the resize code registers no click handler (single-click activation stays DSH\'s)')
 
-    // A double-click on the close control or on a gap is not a tab fit.
+    // A double-click on the close control or on a gap is not a tab fit. First
+    // give the tab a non-max width (100px text → 150px fit), then raise the
+    // title text to 150px (fit 200) WITHOUT syncing: a wrongly-triggered fit
+    // would jump the width to 200, so the assertions below cannot pass by
+    // accident (they check the 150px width is left alone).
+    titleA2.scrollWidth = 100
+    scrollbar.sync()
+    assert.equal(tabA2.style.width, '150px', 'sync clamps the 200px tab to a 100px title (150px fit)')
+    titleA2.scrollWidth = 150
     const closeButton = new Element('button')
     closeButton.setAttribute('data-dockkit-tab-close', 'tab-a')
     tabA2.appendChild(closeButton)
     scroller2.dispatch('dblclick', { target: closeButton, button: 0, detail: 2, preventDefault() {}, stopPropagation() {} })
-    assert.equal(tabA2.style.width, '200px', 'double-clicking the close control does not resize')
+    assert.equal(tabA2.style.width, '150px', 'double-clicking the close control does not resize')
     tabA2.children = tabA2.children.filter((node) => node !== closeButton)
     scroller2.dispatch('dblclick', { target: gap12, button: 0, detail: 2, preventDefault() {}, stopPropagation() {} })
-    assert.equal(tabA2.style.width, '200px', 'double-clicking a gap does not resize a tab')
+    assert.equal(tabA2.style.width, '150px', 'double-clicking a gap does not resize a tab')
 
-    // After a title rewrite the next double-click fits the new title: 100px
-    // text → 120px, then 30px text → the 80px floor.
-    titleA2.scrollWidth = 100
+    // A shorter title clamps the width to the 120px fit; a longer one only
+    // raises the ceiling (120 stays) until a double-click grows it to 150.
+    titleA2.scrollWidth = 70 // fit = 120
     scrollbar.sync()
-    assert.equal(tabA2.style.width, '120px', 'sync clamps the 200px tab to a 100px title (120px fit)')
+    assert.equal(tabA2.style.width, '120px', 'a shorter title clamps the width to the 120px fit')
+    titleA2.scrollWidth = 100 // fit = 150
+    scrollbar.sync()
+    assert.equal(tabA2.style.width, '120px', 'a longer title raises the ceiling without growing the tab')
     scroller2.dispatch('dblclick', { target: tabA2, button: 0, detail: 2, preventDefault() {}, stopPropagation() {} })
     await new Promise((resolve) => setTimeout(resolve, 0))
-    assert.equal(tabA2.style.width, '120px', 'double-clicking the tab element itself fits the 120px title')
+    assert.equal(tabA2.style.width, '150px', 'double-clicking the tab element itself fits the 150px title')
     titleA2.scrollWidth = 30
     scrollbar.sync()
     assert.equal(tabA2.style.width, '80px', 'a title narrower than the floor still clamps to the 80px minimum')
@@ -1546,12 +1558,12 @@ async function main() {
       getBoundingClientRect: () => ({ width: 132.4 }),
     })
     titleA2.scrollWidth = 300 // a widened tab's scrollWidth would inflate the max
-    assert.equal(resize.maxWidth(tabA2), 153, 'Range text width wins over an inflated scrollWidth (ceil(132.4) + 20)')
+    assert.equal(resize.maxWidth(tabA2), 183, 'Range text width wins over an inflated scrollWidth (ceil(132.4) + 50)')
     assert.ok(rangeSelected > 0, 'the Range selected the title contents')
     fakeDom.document.createRange = originalCreateRange
-    assert.equal(resize.maxWidth(tabA2), 320, 'without Range geometry the scrollWidth fallback measures 300 + 20')
+    assert.equal(resize.maxWidth(tabA2), 350, 'without Range geometry the scrollWidth fallback measures 300 + 50')
     titleA2.scrollWidth = 180
-    assert.equal(resize.maxWidth(tabA2), 200, 'restoring the title width restores the 200px fit')
+    assert.equal(resize.maxWidth(tabA2), 230, 'restoring the title width restores the 230px fit')
     titleA2.scrollWidth = 0
     assert.equal(resize.maxWidth(tabA2), null, 'a title with no measurable text has no ceiling')
     scrollbar.sync()
@@ -1571,6 +1583,7 @@ async function main() {
     assert.ok(!resizeSource.includes('--dsw-alias-brand-primary-new-colorprimary-new-color'), 'the gap hover no longer uses the brand-blue token')
     assert.ok(!resizeSource.includes('[data-dsh-quote-ask-tab-gap]:hover{'), 'no hover background pad remains on the gap')
     assert.ok(!resizeSource.includes('TAB_RESIZE_MAX'), 'the fixed 420px ceiling constant is gone')
+    assert.ok(resizeSource.includes('var TAB_TITLE_RESERVE = 30'), 'the 30px DSH mask/close reserve is part of the fit')
   }
   const forkCalls = []
   const createCalls = []

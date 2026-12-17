@@ -89,8 +89,9 @@ and the exact excerpt you selected.
   left/right. The tab on the left follows the pointer and the tab on the right
   gives or takes the same delta, so their titles reveal more or fewer characters.
   Both widths have an 80px floor and a per-tab ceiling equal to the width that
-  shows that tab's title in full (measured title text + the tab's horizontal
-  padding, rounded up; short titles stay at 80px); once one tab hits its limit
+  shows that tab's title in full: the measured title text + the 20px tab
+  horizontal padding + the 30px DSH reserves for its title mask and close
+  button (rounded up; short titles stay at 80px); once one tab hits its limit
   the other keeps the actual delta and the strip overflows. Gaps show a
   `col-resize` cursor and only thicken a neutral hairline on hover (no brand
   blue, no background pad). Double-clicking a tab snaps its width to that
