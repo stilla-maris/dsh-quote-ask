@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. The project follows
 [Semantic Versioning](https://semver.org/) while DSH itself is pre-1.0.
 
+## [1.2.10] - 2026-12-17
+
+### Added
+
+- Draggable gaps in the right-sidebar tab strip. When the strip that holds the 引问 tabs has two or more tabs, the vertical gap dockkit renders between two tabs can be dragged left/right: the left tab follows the pointer and the right tab gives or takes the same delta, so the model-generated titles show more or fewer characters. Both widths clamp to 80–420px (border-box outer width; DSH's own 80–170 is content-box, about 100–190 outer); once the right tab hits its own limit the left tab keeps following the pointer and the strip overflows (the top scrollbar takes over). The gap shows a `col-resize` cursor and a highlighted hairline on hover.
+- Widths are written inline on the tab (`width` / `min-width` / `max-width` in px, `flex:0 0 auto`, `box-sizing:border-box`) so dockkit's `max-width:170px` cannot cap them and no DSH stylesheet is edited. They are stored per tab id in `localStorage` (`dsh-quote-ask.tab-widths.v1`) and re-applied by the existing MutationObserver-driven `sync()` after tab switches, remounts and opening/closing other tabs; a drag resyncs the scrollbar rail/thumb from the new `scrollWidth`. A single tab, untouched tabs and non-quote-ask strips are unchanged.
+- The strip is now recognised by our own `data-dsh-quote-ask-tab-title` marker (rendered by the `sidebar.right.pane.tab.title` seat) instead of the old 侧聊/引问 label words — titles are model-generated since 1.2.6 — and the old text match plus its `tagOf` helper are removed.
+- Change size: **net +572 lines**, measured against the 1.2.9 working tree with docs and tests included (eight consecutive commits, each ≤ 120: +64 marker lookup + width helpers + gap CSS, +116 gap discovery + width painting, +58 remount re-sync + test hooks, +72 gap drag handlers, +89 gap/splitter/clamp tests, +48 drag + persistence + scrollbar resync tests, +87 remount/reload/single-tab tests, +38 docs + changelog + version).
+
 ## [1.2.9] - 2026-12-16
 
 ### Changed

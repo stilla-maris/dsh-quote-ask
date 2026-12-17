@@ -9,7 +9,7 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
 | 文件 | 运行环境 | 职责 |
 |---|---|---|
 | `lib/index.js` | DSH 宿主 | 准备 `side_chat/<id>/` 与 marker、绑定 fork 子会话并锁定只读、注入只读边界与引用、注册 HTTP 路由、清理侧聊产物、启动清扫 |
-| `lib/client/index.js` | DSH 渲染进程 | 右侧栏 tab、fork 子会话渲染、隐藏继承历史、引用 chip、选中文字右键菜单、侧聊标题（模型生成）、顶部标签栏滚动条、关闭标签页 |
+| `lib/client/index.js` | DSH 渲染进程 | 右侧栏 tab、fork 子会话渲染、隐藏继承历史、引用 chip、选中文字右键菜单、侧聊标题（模型生成）、顶部标签栏滚动条与可拖标签分隔线、关闭标签页 |
 
 `cordis.patch.yml` 只插入一条 Host row，并把这个 row 限制在 `profileContext.name === 'desktop'` 时启用；Web profile 即使误装也不会挂载。
 
@@ -153,8 +153,9 @@ DSH 的右侧栏标签栏由 dockkit 渲染，原生横向滚动条被 `scrollba
 - `[data-sidebar-right-session]` 是右侧栏面板根，`[data-dockkit-strip]` 是标签栏，`[data-dockkit-strip-tabs]` 是其中
   `overflow-x:auto` 的横向滚动容器；
 - 面板根带 `data-sidebar-right-open` 才算展开（收起时面板滑出屏幕，滚动条跟着隐藏）；
-- 优先选真正属于本插件的 strip：某个 tab 的 `[data-dockkit-tab-title]` 以「侧聊」开头；找不到才退化为
-  “第一个溢出的 strip / 第一个可见的 strip”。
+- 优先选真正属于本插件的 strip：某个 `[data-dockkit-tab]` 里渲染了插件自己的标题 seat 标记
+  `[data-dsh-quote-ask-tab-title]`（`sidebar.right.pane.tab.title` 的 `span.dsh-quote-ask-tab-title`）；标题文字 1.2.6 起由
+  模型生成，不参与识别。找不到才退化为“第一个溢出的 strip / 第一个可见的 strip”。
 
 滚动条是 `position:fixed` 的 9px 细条，压在标签栏顶部 10px 的内边距里（不遮标签、不挡点击），宽度跟随滚动容器：
 
@@ -162,6 +163,23 @@ DSH 的右侧栏标签栏由 dockkit 渲染，原生横向滚动条被 `scrollba
 - dockkit 给滚动容器设了 `scroll-behavior:smooth`，拖动与点击/滚轮期间临时切成 `auto`，松手恢复，避免“追不上指针”；
 - 点击轨道按比例跳转，`Shift`+滚轮 / `deltaX` 横向滚动；
 - 窗口 resize、滚动、DOM 变化（MutationObserver）都会触发重算。
+
+### 可拖的标签分隔线（1.2.10）
+
+同一 strip 里、两个相邻 tab 之间的 gap（dockkit 在每个非首个 tab 前渲染的 10px 竖线槽，无 data 属性）自 1.2.10 起可以左右拖。
+识别不靠哈希 class：在 `[data-dockkit-strip-tabs]` 的直接子元素里，**夹在两个 `[data-dockkit-tab]` 之间、自身不是 tab** 的元素就是 gap；
+只有「这条 strip 含我们的标题标记」且 tab 数 ≥2 时才给它加 `data-dsh-quote-ask-tab-gap` 标记（CSS 负责 `cursor:col-resize` 与悬停高亮竖线）。
+
+- pointerdown 在 gap 上：`stopPropagation` + `preventDefault`，不碰 tab 自己的 pointerdown（DSH 的拖 tab 排序在 tab chip 上启动），
+  也不会触发 tab 激活或文本选择；拖动期间 `document.body.style.userSelect='none'`、`cursor:col-resize`，pointer capture 到 gap。
+- 拖动 gap：`resolveTabResize(startLeft, startRight, dx)` —— 左 tab 跟指针（`startLeft + dx`），右 tab 让出/接过同样的 delta
+  （`startRight - (left - startLeft)`），两边都 clamp 到 **80–420px**（border-box 外框；DSH 自己的 80–170 是 content-box，外宽约 100–190）；右 tab 到自己的限后左 tab 继续跟手（总和会变，strip 溢出就滚动）。
+  宽度直接写 inline 到 tab：`width/min-width/max-width = Npx`、`flex:0 0 auto`、`box-sizing:border-box`，压过 dockkit 的
+  `flex:0 1 auto; min-width:80px; max-width:170px`，不改 DSH 的样式表。
+- 宽度存在 `localStorage` 的 `dsh-quote-ask.tab-widths.v1`（tab id → px）。每次 `sync()`（resize / 滚动 / MutationObserver /
+  entries changed）都调用 `syncTabResize` 重新贴 width 与 gap 标记：切 tab（DSH 会重挂 strip）、开关别的 tab、重渲染后都按
+  `data-dockkit-tab` 恢复；拖动中/拖完用 `scheduleSync()` 让顶部滚动条的 rail/thumb 按新的 `scrollWidth` 重算。
+- 单 tab 没有 gap，不会多出任何标记；没拖过的 tab 不写 inline style，保持 DSH 默认；只在含我们标题标记的 strip 上生效。
 
 ## 主对话引用的投递（1.2.1 修复）
 
@@ -249,7 +267,7 @@ files/terminal/browser 三条 + 本插件这条（order 40）共四条，默认�
 
 ## 测试
 
-`test/verify.mjs` 不依赖运行中的 DSH：它把 `DSH_HOME` 指向临时目录，mock 掉宿主 ctx（含 `permissionPresets` / `sandboxPolicy` / `approval` 三个权限服务及可重入检查）、HTTP request/response、DSH client module loader 和 DOM，然后真实 import 两个半区并跑完整契约。1.2.9 的用例覆盖：bind 后子会话日志与状态为只读 + never、主对话 `/permission` 不受影响、`/permission` 与裸 `sandbox/mode` 事件被微任务拉回、旧侧聊启动/懒恢复锁定、锁不上时 `agent/pre-step` reject、只读提示文案、权限按钮隐藏选择器。适合在 CI 和提交前跑：
+`test/verify.mjs` 不依赖运行中的 DSH：它把 `DSH_HOME` 指向临时目录，mock 掉宿主 ctx（含 `permissionPresets` / `sandboxPolicy` / `approval` 三个权限服务及可重入检查）、HTTP request/response、DSH client module loader 和 DOM，然后真实 import 两个半区并跑完整契约。1.2.9 的用例覆盖：bind 后子会话日志与状态为只读 + never、主对话 `/permission` 不受影响、`/permission` 与裸 `sandbox/mode` 事件被微任务拉回、旧侧聊启动/懒恢复锁定、锁不上时 `agent/pre-step` reject、只读提示文案、权限按钮隐藏选择器。1.2.10 的用例覆盖：分隔线发现（只看 `data-dsh-quote-ask-tab-title` 标记、不看标题文字）、拖动时双向宽度与 80/420 clamp、inline width 压过 dockkit 限制、标题省略号、宽度按 tab 持久化与重挂恢复、拖动后顶部滚动条 rail/thumb 重算、单 tab 无标记无宽度、tab 自己的 pointerdown 不被拦截。适合在 CI 和提交前跑：
 
 ```bash
 node test/verify.mjs

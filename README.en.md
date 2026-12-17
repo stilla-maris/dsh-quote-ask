@@ -84,6 +84,15 @@ and the exact excerpt you selected.
   scrollbar appears at the **top** of the strip; drag it, click the track to jump,
   or `Shift`+wheel to scroll sideways. The thumb tracks the pointer 1:1 while
   dragging.
+- **Draggable tab gaps (1.2.10)**: the vertical gaps between tabs of the
+  right-sidebar strip can be dragged left/right. The tab on the left follows the
+  pointer and the tab on the right gives or takes the same delta, so their titles
+  reveal more or fewer characters; both widths clamp to 80–420px (border-box
+  outer width; once the right tab hits its limit, the left tab keeps following
+  the pointer and the strip overflows). Gaps show a `col-resize` cursor and a highlighted hairline on hover.
+  Widths are saved per tab id in `localStorage` and restored after tab switches,
+  remounts and opening/closing other tabs; untouched tabs, a single tab and
+  non-quote-ask strips stay exactly as DSH renders them.
 - **No conversation-list pollution**: since 1.2.5 the fork passes DSH 0.3's
   `origin: 'side'`, so DSH itself hides the side chat from the left list and its
   search and points the main view's row back at the parent conversation. This is
