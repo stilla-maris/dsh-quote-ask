@@ -1470,12 +1470,107 @@ async function main() {
     assert.equal(tabDefaultPrevented, false, 'a tab press is not preventDefault-ed by the resize listener')
     assert.equal(tabStopped, false, 'a tab press is not stopped by the resize listener')
 
+    // 1.2.11 — title changes re-clamp an existing width, and double-clicking
+    // a tab snaps it to the same title-fit width.
+    const titleA2 = tabA2.querySelector('[data-dsh-quote-ask-tab-title]')
+    assert.equal(tabA2.style.width, '200px', 'precondition: tab-a is at its 200px title-fit width')
+    // A shorter title (e.g. the LLM rewrote it after the first answer) lowers
+    // the ceiling: sync pulls the old stored width back and persists the clamp.
+    titleA2.scrollWidth = 40 // fit = 80
+    scrollbar.sync()
+    assert.equal(tabA2.style.width, '80px', 'a shorter title clamps the existing width down to the new title fit')
+    assert.equal(JSON.parse(globalThis.window.localStorage.getItem(resize.storageKey))['tab-a'], 80, 'the re-clamped width is persisted')
+    titleA2.scrollWidth = 180 // fit = 200 again
+    scrollbar.sync()
+    assert.equal(tabA2.style.width, '80px', 'a longer title does not grow the tab by itself')
+
+    // Double-click on the title text: the tab snaps to its title-fit width,
+    // persists it, and the scrollbar resyncs on the following frame.
+    scroller2.scrollWidth = 520
+    const dblCalls = { prevent: 0, stop: 0 }
+    scroller2.dispatch('dblclick', {
+      target: titleA2, button: 0, detail: 2,
+      preventDefault() { dblCalls.prevent += 1 }, stopPropagation() { dblCalls.stop += 1 },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(tabA2.style.width, '200px', 'double-clicking the tab snaps it to the title-fit width')
+    assert.equal(tabA2.style.maxWidth, '200px', 'the fit width is painted on the inline max-width too')
+    assert.equal(JSON.parse(globalThis.window.localStorage.getItem(resize.storageKey))['tab-a'], 200, 'the double-click fit is persisted')
+    assert.equal(dblCalls.prevent, 1, 'the double-click cancels the browser default (no word selection)')
+    assert.equal(dblCalls.stop, 0, 'the resize listener does not stop the double-click')
+    assert.equal(Number.parseInt(scrollbar.thumb().style.width, 10), 304, 'the double-click fit resyncs the scrollbar thumb to the new scrollWidth')
+
+    // The first mousedown is untouched; the second one only cancels the
+    // selection default, so DSH's own click activation still runs.
+    const downCalls = { prevent: 0, stop: 0 }
+    scroller2.dispatch('mousedown', { target: titleA2, button: 0, detail: 1, preventDefault() { downCalls.prevent += 1 }, stopPropagation() { downCalls.stop += 1 } })
+    assert.equal(downCalls.prevent, 0, 'a single mousedown is left to DSH')
+    scroller2.dispatch('mousedown', { target: titleA2, button: 0, detail: 2, preventDefault() { downCalls.prevent += 1 }, stopPropagation() { downCalls.stop += 1 } })
+    assert.equal(downCalls.prevent, 1, 'the second mousedown of a double-click cancels the word selection')
+    assert.equal(downCalls.stop, 0, 'the resize listener never stops a tab press')
+    assert.equal((scroller2.listeners.get('click') ?? []).length, 0, 'the resize code registers no click handler (single-click activation stays DSH\'s)')
+
+    // A double-click on the close control or on a gap is not a tab fit.
+    const closeButton = new Element('button')
+    closeButton.setAttribute('data-dockkit-tab-close', 'tab-a')
+    tabA2.appendChild(closeButton)
+    scroller2.dispatch('dblclick', { target: closeButton, button: 0, detail: 2, preventDefault() {}, stopPropagation() {} })
+    assert.equal(tabA2.style.width, '200px', 'double-clicking the close control does not resize')
+    tabA2.children = tabA2.children.filter((node) => node !== closeButton)
+    scroller2.dispatch('dblclick', { target: gap12, button: 0, detail: 2, preventDefault() {}, stopPropagation() {} })
+    assert.equal(tabA2.style.width, '200px', 'double-clicking a gap does not resize a tab')
+
+    // After a title rewrite the next double-click fits the new title: 100px
+    // text → 120px, then 30px text → the 80px floor.
+    titleA2.scrollWidth = 100
+    scrollbar.sync()
+    assert.equal(tabA2.style.width, '120px', 'sync clamps the 200px tab to a 100px title (120px fit)')
+    scroller2.dispatch('dblclick', { target: tabA2, button: 0, detail: 2, preventDefault() {}, stopPropagation() {} })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(tabA2.style.width, '120px', 'double-clicking the tab element itself fits the 120px title')
+    titleA2.scrollWidth = 30
+    scrollbar.sync()
+    assert.equal(tabA2.style.width, '80px', 'a title narrower than the floor still clamps to the 80px minimum')
+    scroller2.dispatch('dblclick', { target: titleA2, button: 0, detail: 2, preventDefault() {}, stopPropagation() {} })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(tabA2.style.width, '80px', 'the fit of a very short title is the 80px floor')
+
+    // Range geometry is the primary measurement: it reports the text box even
+    // when scrollWidth would equal a widened tab's box. The scrollWidth
+    // fallback (no Range geometry in this fake DOM) is what ran above.
+    titleA2.scrollWidth = 180
+    const originalCreateRange = fakeDom.document.createRange
+    let rangeSelected = 0
+    fakeDom.document.createRange = () => ({
+      selectNodeContents() { rangeSelected += 1 },
+      getBoundingClientRect: () => ({ width: 132.4 }),
+    })
+    titleA2.scrollWidth = 300 // a widened tab's scrollWidth would inflate the max
+    assert.equal(resize.maxWidth(tabA2), 153, 'Range text width wins over an inflated scrollWidth (ceil(132.4) + 20)')
+    assert.ok(rangeSelected > 0, 'the Range selected the title contents')
+    fakeDom.document.createRange = originalCreateRange
+    assert.equal(resize.maxWidth(tabA2), 320, 'without Range geometry the scrollWidth fallback measures 300 + 20')
+    titleA2.scrollWidth = 180
+    assert.equal(resize.maxWidth(tabA2), 200, 'restoring the title width restores the 200px fit')
+    titleA2.scrollWidth = 0
+    assert.equal(resize.maxWidth(tabA2), null, 'a title with no measurable text has no ceiling')
+    scrollbar.sync()
+    assert.equal(tabA2.style.width, '80px', 'without a measurable title the stored width is not clamped')
+    titleA2.scrollWidth = 180
+    scrollbar.sync()
+
     // The title elides with ellipsis inside a flex-hidden title span, so a
     // wider tab really shows more characters; the gap CSS is the cursor cue.
     const resizeSource = readFileSync(clientPath, 'utf8')
-    assert.ok(resizeSource.includes('[data-dsh-quote-ask-tab-gap]{cursor:col-resize;touch-action:none}'), 'hovering a gap gets the col-resize cursor')
-    assert.ok(resizeSource.includes('.dsh-quote-ask-tab-title{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'), 'the tab title keeps its ellipsis while the tab width changes')
+    assert.ok(resizeSource.includes('[data-dsh-quote-ask-tab-gap]{cursor:col-resize;touch-action:none;user-select:none}'), 'hovering a gap gets the col-resize cursor and no text selection')
+    assert.ok(resizeSource.includes('.dsh-quote-ask-tab-title{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:none}'), 'the tab title keeps its ellipsis while the tab width changes')
     assert.ok(resizeSource.includes("'data-dsh-quote-ask-tab-title': ''"), 'the title seat renders the marker the strip lookup uses')
+    // 1.2.11 — hovering a gap only thickens a neutral hairline: the old
+    // brand-blue line and the hover background pad are both gone.
+    assert.ok(resizeSource.includes('[data-dsh-quote-ask-tab-gap]:hover::before,[data-dsh-quote-ask-tab-gap]:active::before{width:2px!important;height:18px!important;border-radius:1px;background:var(--dsw-alias-label-secondary,rgba(127,127,127,.6))!important}'), 'hover/active thicken the gap hairline in a neutral colour')
+    assert.ok(!resizeSource.includes('--dsw-alias-brand-primary-new-colorprimary-new-color'), 'the gap hover no longer uses the brand-blue token')
+    assert.ok(!resizeSource.includes('[data-dsh-quote-ask-tab-gap]:hover{'), 'no hover background pad remains on the gap')
+    assert.ok(!resizeSource.includes('TAB_RESIZE_MAX'), 'the fixed 420px ceiling constant is gone')
   }
   const forkCalls = []
   const createCalls = []
