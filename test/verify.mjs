@@ -1344,6 +1344,93 @@ async function main() {
     const beforeMove = tabA.style.width
     for (const handler of windowListeners.get('pointermove') ?? []) handler({ pointerId: 21, clientX: 900, preventDefault() {} })
     assert.equal(tabA.style.width, beforeMove, 'pointermove after release no longer changes widths')
+
+    // Max / min clamps on a second gap: drag it far right, then far left.
+    const gap2Now = scrollbar.gaps()[1]
+    scroller2.dispatch('pointerdown', { target: gap2Now, button: 0, clientX: 600, pointerId: 22, preventDefault() {}, stopPropagation() {} })
+    for (const handler of windowListeners.get('pointermove') ?? []) handler({ pointerId: 22, clientX: 1200, preventDefault() {} })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    syncFakeWidths()
+    assert.equal(tabB.style.width, '420px', 'the left tab clamps at the 420px maximum when dragged far right')
+    assert.equal(tabC.style.width, '80px', 'the right tab stays clamped at 80px')
+    for (const handler of windowListeners.get('pointerup') ?? []) handler({ pointerId: 22 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    scroller2.dispatch('pointerdown', { target: gap2Now, button: 0, clientX: 600, pointerId: 23, preventDefault() {}, stopPropagation() {} })
+    for (const handler of windowListeners.get('pointermove') ?? []) handler({ pointerId: 23, clientX: -500, preventDefault() {} })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    syncFakeWidths()
+    assert.equal(tabB.style.width, '80px', 'the left tab clamps at the 80px minimum when dragged far left')
+    assert.equal(tabC.style.width, '420px', 'the right tab takes the freed width and clamps at 420px')
+    for (const handler of windowListeners.get('pointerup') ?? []) handler({ pointerId: 23 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    // A React remount (switching the active tab remounts the strip) hands back
+    // fresh elements: widths are re-applied by data-dockkit-tab.
+    const tabA2 = makeTab('tab-a', 'getline相关举例')
+    const tabB2 = makeTab('tab-b', 'vector相关举例')
+    const tabC2 = makeTab('tab-c', 'lambda相关举例')
+    const gap12 = makeGap()
+    const gap22 = makeGap()
+    for (const node of [tabA2, gap12, tabB2, gap22, tabC2]) node.parentElement = scroller2
+    scroller2.children = [tabA2, gap12, tabB2, gap22, tabC2]
+    scrollbar.sync()
+    assert.equal(scrollbar.gaps().length, 2, 'fresh gaps are discovered after a remount')
+    assert.equal(tabA2.style.width, '190px', 'remounted tab-a restores its persisted width')
+    assert.equal(tabB2.style.width, '80px', 'remounted tab-b restores its persisted width')
+    assert.equal(tabC2.style.width, '420px', 'remounted tab-c restores its persisted width')
+
+    // Reload: reading localStorage again clamps stored widths and restores the
+    // DSH default for a tab with no stored width.
+    globalThis.window.localStorage.setItem(resize.storageKey, JSON.stringify({ 'tab-a': 9999 }))
+    resize.reload()
+    assert.equal(tabA2.style.width, '420px', 'a reload clamps an out-of-range stored width to the maximum')
+    assert.equal(tabB2.style.width, '', 'a tab missing from storage returns to the DSH default')
+    assert.equal(tabB2.getAttribute('data-dsh-quote-ask-tab-resized'), null, 'its resized marker is cleared too')
+
+    // A single tab adds nothing: no gap marker, no width, no rail.
+    const singlePanel = new Element('div')
+    singlePanel.setAttribute('data-sidebar-right-session', 'session-single')
+    singlePanel.setAttribute('data-sidebar-right-open', 'true')
+    singlePanel.rect = { left: 900, top: 40, width: 420, height: 600 }
+    const singleScroller = new Element('div')
+    singleScroller.setAttribute('data-dockkit-strip-tabs', 'pane-single')
+    singleScroller.rect = { left: 912, top: 50, width: 400, height: 28 }
+    singleScroller.clientWidth = 400
+    singleScroller.scrollWidth = 400
+    const singleTab = makeTab('tab-solo', 'getline相关举例')
+    singleScroller.appendChild(singleTab)
+    singlePanel.appendChild(singleScroller)
+    panel2.removeAttribute('data-sidebar-right-open')
+    body.appendChild(singlePanel)
+    scrollbar.sync()
+    assert.equal(scrollbar.strip(), singleScroller, 'the single-tab strip is found')
+    assert.equal(scrollbar.gaps().length, 0, 'a single tab gets no gap handle')
+    assert.equal(singleTab.style.width, undefined, 'a single untouched tab keeps the DSH default width')
+    assert.equal(singleTab.getAttribute('data-dsh-quote-ask-tab-resized'), null, 'a single untouched tab is not marked')
+    assert.equal(scrollbar.rail().style.display, 'none', 'no scrollbar for a single tab')
+
+    // Reopening the side-chat strip restores its width from storage, and a press
+    // on a tab (not a gap) is left to DSH's own tab activation / tab drag.
+    singlePanel.removeAttribute('data-sidebar-right-open')
+    panel2.setAttribute('data-sidebar-right-open', 'true')
+    scrollbar.sync()
+    assert.equal(scrollbar.strip(), scroller2, 'the side-chat strip is chosen again')
+    assert.equal(tabA2.style.width, '420px', 'width returns from storage after toggling away and back')
+    let tabDefaultPrevented = false
+    let tabStopped = false
+    scroller2.dispatch('pointerdown', {
+      target: tabA2, button: 0, clientX: 500, pointerId: 31,
+      preventDefault() { tabDefaultPrevented = true }, stopPropagation() { tabStopped = true },
+    })
+    assert.equal(tabDefaultPrevented, false, 'a tab press is not preventDefault-ed by the resize listener')
+    assert.equal(tabStopped, false, 'a tab press is not stopped by the resize listener')
+
+    // The title elides with ellipsis inside a flex-hidden title span, so a
+    // wider tab really shows more characters; the gap CSS is the cursor cue.
+    const resizeSource = readFileSync(clientPath, 'utf8')
+    assert.ok(resizeSource.includes('[data-dsh-quote-ask-tab-gap]{cursor:col-resize;touch-action:none}'), 'hovering a gap gets the col-resize cursor')
+    assert.ok(resizeSource.includes('.dsh-quote-ask-tab-title{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'), 'the tab title keeps its ellipsis while the tab width changes')
+    assert.ok(resizeSource.includes("'data-dsh-quote-ask-tab-title': ''"), 'the title seat renders the marker the strip lookup uses')
   }
   const forkCalls = []
   const createCalls = []
