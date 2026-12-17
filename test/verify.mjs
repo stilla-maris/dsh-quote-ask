@@ -2010,6 +2010,108 @@ async function main() {
     assert.ok(quoteClientSource.includes('caretRangeFromPoint'), 'the centre line is found with a caret probe')
   }
 
+  {
+    const scrollAnchor = clientTest.scrollAnchor()
+    // Fake DOM: one main conversation scroller whose reflow is driven by layout.
+    const Element = fakeDom.Element
+    const body = fakeDom.document.body
+    const chatContent = new Element('div')
+    chatContent.setAttribute('data-conversation-content', '')
+    chatContent.setAttribute('data-conversation-region', 'chat')
+    chatContent.setAttribute('data-conversation-session', 'session-scroll-anchor')
+    const scroller = new Element('div')
+    scroller.setAttribute('data-conversation-scroll', '')
+    scroller.clientWidth = 600
+    scroller.clientHeight = 400
+    scroller.scrollHeight = 2000
+    scroller.scrollTop = 800
+    scroller.rect = { left: 100, top: 100, right: 700, bottom: 500, width: 600, height: 400 }
+    chatContent.appendChild(scroller)
+    body.appendChild(chatContent)
+    const followingMarker = new Element('div')
+    scroller.appendChild(followingMarker)
+    // A bigger conversation inside the right sidebar must never become the anchor target.
+    const sidePanel = new Element('div')
+    sidePanel.setAttribute('data-sidebar-right-session', 'session-scroll-anchor')
+    const sideContent = new Element('div')
+    sideContent.setAttribute('data-conversation-content', '')
+    sideContent.setAttribute('data-conversation-region', 'chat')
+    const sideScroller = new Element('div')
+    sideScroller.setAttribute('data-conversation-scroll', '')
+    sideScroller.clientWidth = 900
+    sideScroller.clientHeight = 500
+    sideContent.appendChild(sideScroller)
+    sidePanel.appendChild(sideContent)
+    body.appendChild(sidePanel)
+
+    const anchorText = { nodeType: 3, data: 'the line the reader is looking at', parentElement: scroller }
+    const layout = { anchorTop: 1000 }
+    let caretCalls = 0
+    const originalCreateRange = fakeDom.document.createRange
+    fakeDom.document.createRange = () => {
+      let node = null
+      return {
+        setStart(value) { node = value },
+        setEnd() {},
+        getClientRects() {
+          if (node !== anchorText) return []
+          return [{ top: scroller.rect.top + layout.anchorTop - scroller.scrollTop, height: 20 }]
+        },
+        getBoundingClientRect() { return { top: 0, height: 0, width: 0 } },
+      }
+    }
+    fakeDom.document.caretRangeFromPoint = () => {
+      caretCalls += 1
+      return { startContainer: anchorText, startOffset: 9 }
+    }
+    const triggerResize = () => {
+      const observer = resizeObservers.find((item) => item.targets.has(scroller))
+      assert.ok(observer, 'the main scroller is observed by a ResizeObserver')
+      observer.callback([])
+    }
+
+    scrollAnchor.sync()
+    let anchorState = scrollAnchor.state()
+    assert.equal(anchorState.scroller, scroller, 'sync attaches the main conversation scroller and ignores the side-panel one')
+    assert.equal(anchorState.snapshot.mode, 'center', '800px above the floor (two viewports) uses the centre line')
+    assert.equal(anchorState.snapshot.anchorTop, 300, 'the anchor is the text line at the vertical middle (100 + 1000 - 800)')
+    assert.equal(caretCalls, 1, 'the middle line is probed once before the drag')
+    const lockedAnchor = anchorState.snapshot.anchor
+    assert.equal(lockedAnchor.kind, 'text', 'the centre anchor is a text node + character index, not a block')
+
+    // Frame 1: 600 -> 520px; the text above the anchor grows by 120px.
+    scroller.clientWidth = 520
+    scroller.scrollHeight = 2120
+    layout.anchorTop = 1120
+    triggerResize()
+    assert.equal(scroller.scrollTop, 920, 'frame 1 compensates by +120 so the anchor stays at screen top 300')
+    assert.equal(caretCalls, 1, 'compensation measures the locked anchor instead of probing the centre again')
+    anchorState = scrollAnchor.state()
+    assert.ok(anchorState.locked !== null, 'the anchor stays locked while the width keeps changing')
+    assert.equal(anchorState.locked.anchor, lockedAnchor, 'the locked anchor is the same object (never re-picked per frame)')
+
+    // Frame 2: 520 -> 480px, same locked anchor.
+    scroller.clientWidth = 480
+    scroller.scrollHeight = 2250
+    layout.anchorTop = 1250
+    triggerResize()
+    assert.equal(scroller.scrollTop, 1050, 'frame 2 compensates by +130 on the same anchor')
+    assert.equal(caretCalls, 1, 'still no new centre probe during the drag')
+    assert.equal(scrollAnchor.state().locked.anchor, lockedAnchor, 'the anchor survives the second width step')
+
+    // Settle: verify once, release the lock, and only now re-pick the middle line.
+    scrollAnchor.settle()
+    assert.equal(scroller.scrollTop, 1050, 'settle verification leaves the anchor exactly where it is')
+    assert.equal(scrollAnchor.state().locked, null, 'the drag lock is released after the quiet time')
+    assert.equal(caretCalls, 2, 'the centre is probed again only after the drag settles')
+    assert.equal(scrollAnchor.state().snapshot.anchorTop, 300, 'the settled snapshot still sees the anchor at screen top 300')
+
+    fakeDom.document.createRange = originalCreateRange
+    delete fakeDom.document.caretRangeFromPoint
+    chatContent.remove()
+    sidePanel.remove()
+  }
+
   rmSync(TMP_HOME, { recursive: true, force: true })
   console.log('ALL CHECKS PASSED')
   if (logs.length > 0) console.log('host warnings: ' + logs.join(' | '))
