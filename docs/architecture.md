@@ -9,7 +9,7 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
 | 文件 | 运行环境 | 职责 |
 |---|---|---|
 | `lib/index.js` | DSH 宿主 | 准备 `side_chat/<id>/` 与 marker、绑定 fork 子会话并锁定只读、注入只读边界与引用、注册 HTTP 路由、清理侧聊产物、启动清扫 |
-| `lib/client/index.js` | DSH 渲染进程 | 右侧栏 tab、fork 子会话渲染、隐藏继承历史、引用 chip、选中文字右键菜单、侧聊标题（模型生成）、顶部标签栏滚动条与可拖标签分隔线、关闭标签页 |
+| `lib/client/index.js` | DSH 渲染进程 | 右侧栏 tab、fork 子会话渲染、隐藏继承历史、引用 chip、选中文字右键菜单、侧聊标题（模型生成）、顶部标签栏滚动条与可拖标签分隔线、主对话宽度变化时的滚动锚定、关闭标签页 |
 
 `cordis.patch.yml` 只插入一条 Host row，并把这个 row 限制在 `profileContext.name === 'desktop'` 时启用；Web profile 即使误装也不会挂载。
 
@@ -191,6 +191,36 @@ hover/active 只把竖线加粗成中性色（2px×18px，`--dsw-alias-label-sec
   `data-dockkit-tab` 恢复；拖动中/拖完用 `scheduleSync()` 让顶部滚动条的 rail/thumb 按新的 `scrollWidth` 重算。
 - 单 tab 没有 gap，不会多出任何标记；没拖过的 tab 不写 inline style，保持 DSH 默认；只在含我们标题标记的 strip 上生效。
 
+## 主对话宽度变化时的滚动锚定（1.2.13）
+
+DSH 0.3 主对话的滚动容器是 `[data-conversation-content][data-conversation-region="chat"]` 里的
+`[data-conversation-scroll]`。右侧栏开合 / 拖宽、左侧栏开合、窗口 resize 都会让这个 scrollport 的 `clientWidth` 变、
+正文重新折行；DSH 自己的 `ResizeObserver` 只在 `followingTail` 时 `followTail()`，普通阅读位置不做补偿。插件用
+`installMainScrollAnchor` 补上这一层（只写 `scrollTop`，不碰字号、行距、排版）：
+
+- **作用域**：只认主区域的 chat content（`isMainChatContent`：`data-conversation-region="chat"`、不在
+  `[data-sidebar-right-session]` 里、不在 `[data-dsh-quote-ask-conversation]`（侧聊根同时带 `.dsh-quote-ask-conversation` class）里；可见的取最大者）。侧聊 tab 与侧栏滚动区不监听。
+- **模式**（`scrollAnchorMode`）：`[data-chat-following-tail]` 存在，或距底 `floor - scrollTop ≤ 24`（DSH 的 follow 容差
+  `FOLLOW_THRESHOLD`）→ `tail`；否则距底 `< clientHeight`（底部一屏以内）→ `bottom`；否则 `center`。
+- **锚点**（`pickCenterAnchor` / `captureScrollAnchorState`）：在 `[data-composer-seat]` 之上的可见正文区（scroller 顶到
+  composer 顶）取垂直中点，在 `[data-chat-flow]` 消息列内取水平中点，`document.caretRangeFromPoint`（或
+  `caretPositionFromPoint`）拿文字节点 + 字符下标，记该字符 Range 的屏幕 `top`；中点不是文字时退回最近的
+  `[data-chat-anchor-key]` 行（`key` + 行 `top`）。锚点身份在整次拖动中不变，之后只 `measureAnchorTop` 重测，不再重选。
+- **补偿**（`resolveAnchoredScrollTop`）：`center` → `scrollTop += newTop - oldTop`；`bottom` → `newFloor - 旧 bottomGap`；
+  `tail` → `newFloor`；最后 `clampScrollTop` 到 `[0, floor]`。量不到锚点就留自然布局。
+- **锁定与释放**：`ResizeObserver` 盯 scroller，只有 `clientWidth` 变了才进入一次宽度变化 episode（纯高度变化、内容增高、
+  scroll 事件都不补）。episode 开始从最近快照锁住锚点，每帧用同一锚点算目标；最后一次宽度变化 220ms 后 `settleAnchor`
+  再校验一次并释放，之后才重新采中线。`MutationObserver` 与 `scroll` 的 rAF 快照让下一次开合从当前阅读行出发；
+  window `pointerdown`（capture，scroller 外）在侧栏按钮 / 拖柄按下前同步采一次快照；滚轮 / 触摸 / 正文内按下 / 正文内滚动键
+  会 `cancelLock` 并重采（不把读者拉回旧锚点）；`expectedTop` 用来区分自己的写入与别的滚动来源。
+- **与 DSH 自身行为的关系**：`tail` 模式落到同一 `newFloor`（与 DSH 的 `followTail` 一致）；普通 `center` / `bottom`
+  只在 DSH 的 resize 路径不写 `scrollTop` 时生效；history prepend 与 turn jump 的 `preserve` 仍由 DSH 的回调执行，本插件
+  不接管这些路径（同帧两边都写时，以实际 `scrollTop` 为基准继续对齐）；`loadingOlder`、流式增长、turn 导航产生的滚动
+  只会刷新快照，不会触发补偿。
+- **测试**：`scrollAnchor` 测试钩子暴露纯函数 `mode` / `clamp` / `next` 以及 `sync` / `settle` / `state`；`test/verify.mjs`
+  用假 `ResizeObserver` + 可改 `layout` 的假 DOM 模拟 600→520→480 的连续拖宽（同一锚点对象、`caretRangeFromPoint`
+  只调 1 次、settle 后才重选）、底部 100px、`following-tail`、24px 回退、侧栏内容排除和纯高度变化不写 `scrollTop`。
+
 ## 主对话引用的投递（1.2.1 修复）
 
 主对话的引用**不能**在 `turn/start` 里注入：`session/event` 是 append 之后的
@@ -298,7 +328,7 @@ files/terminal/browser 三条 + 本插件这条（order 40）共四条，默认�
 
 ## 测试
 
-`test/verify.mjs` 不依赖运行中的 DSH：它把 `DSH_HOME` 指向临时目录，mock 掉宿主 ctx（含 `permissionPresets` / `sandboxPolicy` / `approval` 三个权限服务及可重入检查）、HTTP request/response、DSH client module loader 和 DOM，然后真实 import 两个半区并跑完整契约。1.2.9 的用例覆盖：bind 后子会话日志与状态为只读 + never、主对话 `/permission` 不受影响、`/permission` 与裸 `sandbox/mode` 事件被微任务拉回、旧侧聊启动/懒恢复锁定、锁不上时 `agent/pre-step` reject、只读提示文案、权限按钮隐藏选择器。1.2.10 的用例覆盖：分隔线发现（只看 `data-dsh-quote-ask-tab-title` 标记、不看标题文字）、拖动时双向宽度、inline width 压过 dockkit 限制、标题省略号、宽度按 tab 持久化与重挂恢复、拖动后顶部滚动条 rail/thumb 重算、单 tab 无标记无宽度、tab 自己的 pointerdown 不被拦截。1.2.11 的用例覆盖：标题自然宽度上限（`fit` / `maxWidth`、Range 优先、scrollWidth 回退、无法测量时不设上限）、拖动按各自 max 夹、标题变短后 sync 回夹并持久化、双击 fit（含 80 下限、close 按钮与 gap 不触发、第二次 mousedown 防选字、不拦 click/pointerdown）、hover 只加粗中性竖线（无 brand 蓝、无 hover 底色块）、strip 切换时监听器清理与恢复。适合在 CI 和提交前跑：
+`test/verify.mjs` 不依赖运行中的 DSH：它把 `DSH_HOME` 指向临时目录，mock 掉宿主 ctx（含 `permissionPresets` / `sandboxPolicy` / `approval` 三个权限服务及可重入检查）、HTTP request/response、DSH client module loader 和 DOM，然后真实 import 两个半区并跑完整契约。1.2.9 的用例覆盖：bind 后子会话日志与状态为只读 + never、主对话 `/permission` 不受影响、`/permission` 与裸 `sandbox/mode` 事件被微任务拉回、旧侧聊启动/懒恢复锁定、锁不上时 `agent/pre-step` reject、只读提示文案、权限按钮隐藏选择器。1.2.10 的用例覆盖：分隔线发现（只看 `data-dsh-quote-ask-tab-title` 标记、不看标题文字）、拖动时双向宽度、inline width 压过 dockkit 限制、标题省略号、宽度按 tab 持久化与重挂恢复、拖动后顶部滚动条 rail/thumb 重算、单 tab 无标记无宽度、tab 自己的 pointerdown 不被拦截。1.2.11 的用例覆盖：标题自然宽度上限（`fit` / `maxWidth`、Range 优先、scrollWidth 回退、无法测量时不设上限）、拖动按各自 max 夹、标题变短后 sync 回夹并持久化、双击 fit（含 80 下限、close 按钮与 gap 不触发、第二次 mousedown 防选字、不拦 click/pointerdown）、hover 只加粗中性竖线（无 brand 蓝、无 hover 底色块）、strip 切换时监听器清理与恢复。1.2.13 的用例覆盖：锚定模式阈值（24px / 一屏 / following-tail）、`clampScrollTop` 与 `resolveAnchoredScrollTop` 的 delta/clamp、假 `ResizeObserver` + 可改 `layout` 的假 DOM 连续拖宽（同一锚点对象、不重复探测中线、settle 校验）、底部 100px 保持离底距离、`following-tail` 与 24px 回退、侧栏内对话被排除、纯高度变化不写 `scrollTop`。适合在 CI 和提交前跑：
 
 ```bash
 node test/verify.mjs

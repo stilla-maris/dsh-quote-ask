@@ -20,7 +20,7 @@ DSH Desktop 插件。主对话里选中文字 → 右键 →「在侧边聊天�
 | 文件 | 职责 |
 |---|---|
 | `lib/index.js` (~102KB) | 宿主：`/dsh-quote-ask/*` 路由、fork、清理、侧聊标题（LLM 生成 + 确定性兜底） |
-| `lib/client/index.js` (~180KB / 4067 行) | 浏览器端：模块工厂、右侧栏 tab、右键菜单、引用 chip、标签栏滚动条、可拖标签分隔线（双击按标题宽度自适应） |
+| `lib/client/index.js` (~203KB / 4553 行) | 浏览器端：模块工厂、右侧栏 tab、右键菜单、引用 chip、标签栏滚动条、可拖标签分隔线（双击按标题宽度自适应）、主对话宽度变化滚动锚定 |
 | `test/verify.mjs` | 契约测试：假 DOM、标题规则/LLM 标题契约、清理断言 |
 | `scripts/check.mjs` | 语法 + 契约测试总入口（交付前必跑） |
 | `docs/architecture.md` | 设计说明 |
@@ -46,6 +46,7 @@ DSH Desktop 插件。主对话里选中文字 → 右键 →「在侧边聊天�
 - 标签栏 `[data-dockkit-strip]`，横向滚动容器 `[data-dockkit-strip-tabs]`，标签标题 `[data-dockkit-tab-title]`
 - 本插件的 tab 标题 seat 渲染 `[data-dsh-quote-ask-tab-title]` 标记（只靠它认 strip，不靠标题文字）；可拖的 tab 间分隔线标 `[data-dsh-quote-ask-tab-gap]`，改过宽度的 tab 标 `[data-dsh-quote-ask-tab-resized]`；宽度存 `localStorage` 的 `dsh-quote-ask.tab-widths.v1`（tab id → px；下限 80，上限 = 该 tab 完整显示标题所需宽度 = 标题文本实测 + tab 左右 padding 20 + DSH mask/close 余量 30，双击 tab 直接设到上限）
 - 标签文字必须走 `sidebar.right.pane.tab.title` seat 实时渲染；只在打开 tab 时读一次会永远不更新。
+- 主对话滚动容器是 `[data-conversation-content][data-conversation-region="chat"]` 下的 `[data-conversation-scroll]`（侧聊 tab 在 `[data-sidebar-right-session]` / `.dsh-quote-ask-conversation` 里，锚定排除它们）；锚定看 `[data-chat-following-tail]`、`[data-composer-seat]`、`[data-chat-flow]`、`[data-chat-anchor-key]`，阈值 24px / 一屏 / settle 220ms。
 
 ## 重启 DSH
 
@@ -54,4 +55,4 @@ DSH Desktop 插件。主对话里选中文字 → 右键 →「在侧边聊天�
 
 ## 发布
 
-GitHub `stilla-maris/dsh-quote-ask`；线上最新 v1.0.0，本地 1.2.12 未发布（1.2.1 起适配 DSH 0.3.0-rc.1）。流程见 `RELEASING.md`。
+GitHub `stilla-maris/dsh-quote-ask`；线上最新 v1.0.0，本地 1.2.13 未发布（1.2.1 起适配 DSH 0.3.0-rc.1）。流程见 `RELEASING.md`。

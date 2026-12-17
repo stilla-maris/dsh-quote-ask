@@ -101,6 +101,20 @@ and the exact excerpt you selected.
    total and misled); the “已选文本片段 · N” chip/panel still shows the total
    active quote list. The `append-quote` response keeps `quoteCount` (total) and
    adds `roundAddedCount`.
+- **Main-conversation scroll anchoring (1.2.13)**: opening/closing any
+   right-sidebar tab (not just the side chat), dragging a sidebar edge or a
+   window resize changes the main content width; only `scrollTop` is adjusted so
+   the text line near the vertical middle of the visible transcript stays at
+   the same screen height (content above and below stretches or compresses
+   around it; fonts, line-height and layout are untouched). Near the bottom —
+   less than one viewport above the floor — the distance to the floor is kept
+   instead, so the ending is not lifted up; while following the latest answer
+   (DSH's `data-chat-following-tail`, or within 24px of the floor) the
+   transcript stays pinned to the floor. The anchor is locked for the whole
+   drag and verified 220ms after the last width change; streaming growth,
+   loading earlier, turn navigation and wheel/click scrolling never trigger
+   compensation — only a content-width change does. Main conversation only;
+   side-chat inner scrolling and other sidebar scroll areas are untouched.
 - **Top tab scrollbar**: when the tab strip holding the 引问 tab overflows, a thin
   scrollbar appears at the **top** of the strip; drag it, click the track to jump,
   or `Shift`+wheel to scroll sideways. The thumb tracks the pointer 1:1 while

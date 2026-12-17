@@ -3,6 +3,18 @@
 All notable changes to this project are documented here. The project follows
 [Semantic Versioning](https://semver.org/) while DSH itself is pre-1.0.
 
+## [1.2.13] - 2026-12-17
+
+### Added
+
+- **Main-conversation scroll anchoring across sidebar open/close and width drags.** The client half now observes the main transcript scroller (`[data-conversation-content][data-conversation-region="chat"] [data-conversation-scroll]`, excluding our side-chat tab and every right-sidebar/side-panel conversation) and compensates only when its content width changes — opening or closing any right-sidebar tab (not just the side-chat one), dragging a sidebar edge, a left-sidebar toggle or a window resize all go through the same path. It records one reading anchor before the change and writes only `scrollTop` (no font, line-height or layout change):
+  - **Centre line (default):** a caret probe at the vertical middle of the visible transcript (above the sticky composer, inside the message column) stores the text node + character index; after each reflow step the same character line top is measured again and `scrollTop += newTop - oldTop`, so the line near the middle stays at the same screen height while content above/below stretches or compresses. When the middle is not text, the nearest `[data-chat-anchor-key]` row top is the fallback anchor.
+  - **Bottom screen:** when the reader is less than one viewport above the floor (`bottomGap < clientHeight`, e.g. reading the last message), the old distance to the floor is kept (`scrollTop = newFloor - bottomGap`), so widening cannot lift the ending up. A gap of 24px or less (DSH follow tolerance) or DSH `[data-chat-following-tail]` is tail mode.
+  - **Following the tail:** while DSH marks `[data-chat-following-tail]` (or the gap is within the 24px follow tolerance) the transcript stays pinned to the new floor.
+  - **One anchor per drag:** a width-change episode locks the anchor (text node + character index + old screen top) and reuses it for every resize frame until 220 ms after the last width change; the centre is re-probed only after the drag settles, and a settle pass verifies the anchor once more. Targets clamp to `[0, floor]`; when the anchor cannot be measured the natural layout is left alone.
+  - Content growth/streaming, loading earlier, turn navigation and user scrolling never trigger compensation: only a change of the scroller `clientWidth` does. Wheel/pointer/keyboard reading gestures inside the transcript cancel the lock and re-capture the new reading position; a height-only resize is ignored; DSH follow-tail/history/turn-jump writes are not replaced. Covered by pure-helper tests, a fake-ResizeObserver fake-DOM drag (600→520→480, same anchor object, one centre probe), bottom/tail modes and a height-only no-op.
+- Change size: **net +778 lines**, measured against the 1.2.12 working tree with docs and tests included (10 consecutive commits, each ≤ 120: +95 mode thresholds/delta/main-scroller lookup, +48 text-line anchor measurement, +90 row fallback/centre pick/snapshot, +69 anchor effect core, +65 resize handler/settle, +102 events/wiring/hooks, +47 threshold/clamp/delta tests, +102 centre-drag fake-DOM tests, +94 bottom/tail/height fake-DOM tests, +66 docs/changelog/version).
+
 ## [1.2.12] - 2026-12-17
 
 ### Changed
