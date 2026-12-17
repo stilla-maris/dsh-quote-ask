@@ -164,19 +164,28 @@ DSH 的右侧栏标签栏由 dockkit 渲染，原生横向滚动条被 `scrollba
 - 点击轨道按比例跳转，`Shift`+滚轮 / `deltaX` 横向滚动；
 - 窗口 resize、滚动、DOM 变化（MutationObserver）都会触发重算。
 
-### 可拖的标签分隔线（1.2.10）
+### 可拖的标签分隔线（1.2.10；1.2.11 改为标题宽度上限 + 双击自适应）
 
 同一 strip 里、两个相邻 tab 之间的 gap（dockkit 在每个非首个 tab 前渲染的 10px 竖线槽，无 data 属性）自 1.2.10 起可以左右拖。
 识别不靠哈希 class：在 `[data-dockkit-strip-tabs]` 的直接子元素里，**夹在两个 `[data-dockkit-tab]` 之间、自身不是 tab** 的元素就是 gap；
-只有「这条 strip 含我们的标题标记」且 tab 数 ≥2 时才给它加 `data-dsh-quote-ask-tab-gap` 标记（CSS 负责 `cursor:col-resize` 与悬停高亮竖线）。
+只有「这条 strip 含我们的标题标记」且 tab 数 ≥2 时才给它加 `data-dsh-quote-ask-tab-gap` 标记。CSS 负责 `cursor:col-resize`；
+hover/active 只把竖线加粗成中性色（2px×18px，`--dsw-alias-label-secondary`），不用品牌蓝、不铺 hover 底色块（1.2.11 删掉了 1.2.10 的 brand 线与 hover pad）。
 
 - pointerdown 在 gap 上：`stopPropagation` + `preventDefault`，不碰 tab 自己的 pointerdown（DSH 的拖 tab 排序在 tab chip 上启动），
   也不会触发 tab 激活或文本选择；拖动期间 `document.body.style.userSelect='none'`、`cursor:col-resize`，pointer capture 到 gap。
-- 拖动 gap：`resolveTabResize(startLeft, startRight, dx)` —— 左 tab 跟指针（`startLeft + dx`），右 tab 让出/接过同样的 delta
-  （`startRight - (left - startLeft)`），两边都 clamp 到 **80–420px**（border-box 外框；DSH 自己的 80–170 是 content-box，外宽约 100–190）；右 tab 到自己的限后左 tab 继续跟手（总和会变，strip 溢出就滚动）。
-  宽度直接写 inline 到 tab：`width/min-width/max-width = Npx`、`flex:0 0 auto`、`box-sizing:border-box`，压过 dockkit 的
-  `flex:0 1 auto; min-width:80px; max-width:170px`，不改 DSH 的样式表。
-- 宽度存在 `localStorage` 的 `dsh-quote-ask.tab-widths.v1`（tab id → px）。每次 `sync()`（resize / 滚动 / MutationObserver /
+- 拖动 gap：`resolveTabResize(startLeft, startRight, dx, leftMax, rightMax)` —— 左 tab 跟指针（`startLeft + dx`），右 tab 让出/接过同样的 delta
+  （`startRight - (left - startLeft)`）。两边下限 80px；**上限是各自 tab 的标题自然宽度**：`fitTabWidth(text) = max(80, ceil(text) + 20)`
+  （20 = dockkit `.tab` 的左右 padding 0 10px；border-box 外框），短标题上限也取 80 保证 min≤max；量不到标题时不设上限。
+  谁先到限，另一个只吃实际 delta（总和会变，strip 溢出就滚动）。宽度直接写 inline 到 tab：`width/min-width/max-width = Npx`、
+  `flex:0 0 auto`、`box-sizing:border-box`，压过 dockkit 的 `flex:0 1 auto; min-width:80px; max-width:170px`，不改 DSH 的样式表。
+- 标题文本宽度由 `measureTitleTextWidth` 量：优先 `document.createRange()` 选标题内容取 `getBoundingClientRect().width`（标题被 clip 或 tab 已被拖宽时
+  都是文本自己的宽度，不会被 `scrollWidth` 随盒子膨胀带偏）；拿不到 Range 几何时退回标题 span 的 `scrollWidth`。quote-ask tab 量
+  `[data-dsh-quote-ask-tab-title]`，同 strip 的其它 tab 退回 `[data-dockkit-tab-title]`。每次 `syncTabResize` 都按当前标题重算上限：
+  标题变短、或旧的存储宽度超过新上限时，把宽度夹回新上限并写回 localStorage（量不到就不夹）。
+- 1.2.11 **双击 tab 自适应**：strip 上捕获 `dblclick`（不是 gap、不是关闭按钮等嵌套控件）→ 把该 tab 宽度设成 `tabMaxWidth(tab)`、写 localStorage、
+  `paintTabWidth` 立即生效并 `scheduleSync()` 让滚动条重算。只拦双击的第二次 `mousedown` 默认（防选字）与 `dblclick` 默认；不注册、不拦 `click`/`pointerdown`，
+  DSH 的单击激活与拖排序不变；gap 双击不做任何事。
+- 宽度存在 `localStorage` 的 `dsh-quote-ask.tab-widths.v1`（tab id → px，存储格式不变）。每次 `sync()`（resize / 滚动 / MutationObserver /
   entries changed）都调用 `syncTabResize` 重新贴 width 与 gap 标记：切 tab（DSH 会重挂 strip）、开关别的 tab、重渲染后都按
   `data-dockkit-tab` 恢复；拖动中/拖完用 `scheduleSync()` 让顶部滚动条的 rail/thumb 按新的 `scrollWidth` 重算。
 - 单 tab 没有 gap，不会多出任何标记；没拖过的 tab 不写 inline style，保持 DSH 默认；只在含我们标题标记的 strip 上生效。
@@ -267,7 +276,7 @@ files/terminal/browser 三条 + 本插件这条（order 40）共四条，默认�
 
 ## 测试
 
-`test/verify.mjs` 不依赖运行中的 DSH：它把 `DSH_HOME` 指向临时目录，mock 掉宿主 ctx（含 `permissionPresets` / `sandboxPolicy` / `approval` 三个权限服务及可重入检查）、HTTP request/response、DSH client module loader 和 DOM，然后真实 import 两个半区并跑完整契约。1.2.9 的用例覆盖：bind 后子会话日志与状态为只读 + never、主对话 `/permission` 不受影响、`/permission` 与裸 `sandbox/mode` 事件被微任务拉回、旧侧聊启动/懒恢复锁定、锁不上时 `agent/pre-step` reject、只读提示文案、权限按钮隐藏选择器。1.2.10 的用例覆盖：分隔线发现（只看 `data-dsh-quote-ask-tab-title` 标记、不看标题文字）、拖动时双向宽度与 80/420 clamp、inline width 压过 dockkit 限制、标题省略号、宽度按 tab 持久化与重挂恢复、拖动后顶部滚动条 rail/thumb 重算、单 tab 无标记无宽度、tab 自己的 pointerdown 不被拦截。适合在 CI 和提交前跑：
+`test/verify.mjs` 不依赖运行中的 DSH：它把 `DSH_HOME` 指向临时目录，mock 掉宿主 ctx（含 `permissionPresets` / `sandboxPolicy` / `approval` 三个权限服务及可重入检查）、HTTP request/response、DSH client module loader 和 DOM，然后真实 import 两个半区并跑完整契约。1.2.9 的用例覆盖：bind 后子会话日志与状态为只读 + never、主对话 `/permission` 不受影响、`/permission` 与裸 `sandbox/mode` 事件被微任务拉回、旧侧聊启动/懒恢复锁定、锁不上时 `agent/pre-step` reject、只读提示文案、权限按钮隐藏选择器。1.2.10 的用例覆盖：分隔线发现（只看 `data-dsh-quote-ask-tab-title` 标记、不看标题文字）、拖动时双向宽度、inline width 压过 dockkit 限制、标题省略号、宽度按 tab 持久化与重挂恢复、拖动后顶部滚动条 rail/thumb 重算、单 tab 无标记无宽度、tab 自己的 pointerdown 不被拦截。1.2.11 的用例覆盖：标题自然宽度上限（`fit` / `maxWidth`、Range 优先、scrollWidth 回退、无法测量时不设上限）、拖动按各自 max 夹、标题变短后 sync 回夹并持久化、双击 fit（含 80 下限、close 按钮与 gap 不触发、第二次 mousedown 防选字、不拦 click/pointerdown）、hover 只加粗中性竖线（无 brand 蓝、无 hover 底色块）、strip 切换时监听器清理与恢复。适合在 CI 和提交前跑：
 
 ```bash
 node test/verify.mjs

@@ -1,6 +1,6 @@
 {
   "name": "dsh-quote-ask",
-  "version": "1.2.10",
+  "version": "1.2.11",
   "description": "Quote Ask for DeepSeek Harness Desktop: select text in the main conversation, right-click, and either attach it to the next main-chat prompt or ask in a forked side conversation. Side chats are read-only; the side_chat/<id> folder is still created and cleaned up on close.",
   "license": "MIT",
   "author": "dsh-quote-ask contributors",
