@@ -1207,6 +1207,15 @@ async function main() {
   }
   const windowListeners = new Map()
   globalThis.document = fakeDom.document
+  // 1.2.13: the main-conversation scroll anchor buys a ResizeObserver of its own;
+  // keep the instances so the contract test can deliver a resize observation.
+  const resizeObservers = []
+  globalThis.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; this.targets = new Set(); resizeObservers.push(this) }
+    observe(target) { this.targets.add(target) }
+    unobserve(target) { this.targets.delete(target) }
+    disconnect() { this.targets.clear() }
+  }
   globalThis.window.__DSH_SIDE_CHAT_CONTRACT_TEST__ = true
   await import(pathToFileURL(clientPath).href)
   const client = globalThis.__clientExports
@@ -1962,6 +1971,44 @@ async function main() {
   const legacyReply = await clientTest.appendQuoteToSideChat(clientCtx, firstSessionId, titledEntries[firstSessionId].sideChatId, '旧 host 追加的引用', null)
   assert.equal(legacyReply.quoteCount, 4, 'an older host response without roundAddedCount still returns quoteCount')
   globalThis.fetch = realFetch
+
+  // 1.2.13 — the main conversation keeps its reading position when its content
+  // width changes (right sidebar open/close or width drag, window resize).
+  {
+    const scrollAnchor = clientTest.scrollAnchor()
+    assert.ok(scrollAnchor && typeof scrollAnchor.mode === 'function' && typeof scrollAnchor.next === 'function', 'scroll anchor test hooks present')
+    assert.equal(scrollAnchor.tailGap, 24, 'tail gap uses the 24px follow tolerance of DSH')
+    assert.equal(scrollAnchor.settleMs, 220, 'the locked anchor is released after a 220ms quiet time')
+
+    // Mode thresholds: tail (following / <= 24px), bottom (gap < one viewport), centre.
+    assert.equal(scrollAnchor.mode({ followingTail: true, bottomGap: 400, clientHeight: 600 }), 'tail', 'following the tail is always tail mode')
+    assert.equal(scrollAnchor.mode({ followingTail: false, scrollTop: 876, floor: 900, bottomGap: 24, clientHeight: 600 }), 'tail', 'a 24px gap is tail mode')
+    assert.equal(scrollAnchor.mode({ followingTail: false, bottomGap: 25, clientHeight: 600 }), 'bottom', 'a gap above 24px in the bottom screen is bottom mode')
+    assert.equal(scrollAnchor.mode({ followingTail: false, bottomGap: 599, clientHeight: 600 }), 'bottom', 'just under one screen from the floor is bottom mode')
+    assert.equal(scrollAnchor.mode({ followingTail: false, bottomGap: 600, clientHeight: 600 }), 'center', 'a full screen above the floor is center mode')
+    assert.equal(scrollAnchor.mode({ followingTail: false, scrollTop: 100, floor: 1000, clientHeight: 500 }), 'center', 'bottomGap is derived from floor - scrollTop when omitted')
+    assert.equal(scrollAnchor.mode({ followingTail: false, scrollTop: 0, floor: 0, clientHeight: 600 }), 'tail', 'an empty transcript stays at the floor')
+
+    assert.equal(scrollAnchor.clamp(120, 100), 100, 'scrollTop clamps to the floor')
+    assert.equal(scrollAnchor.clamp(-5, 100), 0, 'scrollTop clamps at the top')
+    assert.equal(scrollAnchor.clamp(NaN, 100), 0, 'a non-finite offset becomes 0')
+    assert.equal(scrollAnchor.clamp(50, -3), 0, 'a negative floor still clamps to 0')
+
+    assert.equal(scrollAnchor.next('tail', { bottomGap: 0 }, { scrollTop: 900, floor: 1100, anchorTop: null }), 1100, 'tail mode lands on the new floor')
+    assert.equal(scrollAnchor.next('bottom', { bottomGap: 200 }, { scrollTop: 900, floor: 1100, anchorTop: null }), 900, 'bottom mode keeps the old floor distance')
+    assert.equal(scrollAnchor.next('bottom', { bottomGap: 200 }, { scrollTop: 900, floor: 850, anchorTop: null }), 650, 'bottom mode follows a smaller floor')
+    assert.equal(scrollAnchor.next('bottom', { bottomGap: 200 }, { scrollTop: 20, floor: 100, anchorTop: null }), 0, 'bottom mode clamps at 0')
+    assert.equal(scrollAnchor.next('center', { anchorTop: 300 }, { scrollTop: 800, floor: 1600, anchorTop: 330 }), 830, 'center mode moves by the anchor delta')
+    assert.equal(scrollAnchor.next('center', { anchorTop: 300 }, { scrollTop: 800, floor: 1600, anchorTop: 280 }), 780, 'center mode moves up when the anchor rises')
+    assert.equal(scrollAnchor.next('center', { anchorTop: 300 }, { scrollTop: 0, floor: 1600, anchorTop: 100 }), 0, 'center mode clamps at the top')
+    assert.equal(scrollAnchor.next('center', { anchorTop: 300 }, { scrollTop: 1590, floor: 1600, anchorTop: 320 }), 1600, 'center mode clamps at the floor')
+    assert.equal(scrollAnchor.next('center', { anchorTop: null }, { scrollTop: 0, floor: 500, anchorTop: 10 }), null, 'center mode without a lock anchor does nothing')
+    assert.equal(scrollAnchor.next('center', { anchorTop: 100 }, { scrollTop: 0, floor: 500, anchorTop: null }), null, 'center mode without a new measurement does nothing')
+
+    assert.ok(quoteClientSource.includes('installMainScrollAnchor(ctx)'), 'the main scroll anchor is installed by apply()')
+    assert.ok(quoteClientSource.includes("scroller.querySelector('[data-chat-following-tail]')"), 'the anchor reads the following-tail marker of DSH')
+    assert.ok(quoteClientSource.includes('caretRangeFromPoint'), 'the centre line is found with a caret probe')
+  }
 
   rmSync(TMP_HOME, { recursive: true, force: true })
   console.log('ALL CHECKS PASSED')
