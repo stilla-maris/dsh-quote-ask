@@ -242,7 +242,7 @@ fire-and-forget 通知，等到前端观察到 `running` 再 POST 回来，队�
   不列出旧引用、不报 N。这样多轮没有新引用时，旧引用不会因为历史里的「本轮」字样继续被当作主要依据。
 - **删除 / 多次添加 / 计数**：`remove-quote` 从 `marker.quotes` 删除并把 `roundConsumed` 收缩到仍在列表里的身份；本轮新增里删掉的引用自然不再计入，删掉后重新添加算新加入。
   `append-quote` / `remove-quote` 的响应保留 `quoteCount`（总数），新增 `roundAddedCount`（当前 `sideChatRoundNewQuotes` 的条数）。同一轮多次添加累计；提问（pre-step 消费）后计数归零，下一轮新加从 1 起。
-- **旧 marker**（1.2.12 前写入、没有 `roundConsumed`）：把已有 `quotes` 全部视为已消费的历史引用，只有升级后新加的才算本轮新增——避免把旧引用误报成本轮依据；这些旧侧聊的下一轮会收到无新增说明。
+- **旧 marker**（1.2.12 前写入、没有 `roundConsumed`）：把已有 `quotes` 全部视为已消费的历史引用，只有升级后新加的才算本轮新增——避免把旧引用误报成本轮依据；若升级后没有再新加引用，这些旧侧聊的下一轮会收到无新增说明。
 - **客户端**：侧聊追加成功 toast 改为「已添加到侧聊引用（共N条）」，N 取 `roundAddedCount`（不是总 `quoteCount`；旧 host 无此字段时才回退总数）。
   右键菜单的「添加到当前侧聊引用」「添加到侧边聊天引用」去掉了原来的 `（N）`（旧 N 是总数，会误导）；引用 chip「已选文本片段 · N」和面板「已选文本片段（N）」仍是当前有效引用清单的总数。
   主对话 chip 仍来自 `active + pending`（本轮），语义不变。
