@@ -2112,6 +2112,100 @@ async function main() {
     sidePanel.remove()
   }
 
+  {
+    const scrollAnchor = clientTest.scrollAnchor()
+    const Element = fakeDom.Element
+    const body = fakeDom.document.body
+    const chatContent = new Element('div')
+    chatContent.setAttribute('data-conversation-content', '')
+    chatContent.setAttribute('data-conversation-region', 'chat')
+    chatContent.setAttribute('data-conversation-session', 'session-scroll-anchor-2')
+    const scroller = new Element('div')
+    scroller.setAttribute('data-conversation-scroll', '')
+    scroller.clientWidth = 600
+    scroller.clientHeight = 400
+    scroller.scrollHeight = 2000
+    scroller.scrollTop = 1500
+    scroller.rect = { left: 100, top: 100, right: 700, bottom: 500, width: 600, height: 400 }
+    chatContent.appendChild(scroller)
+    body.appendChild(chatContent)
+    const followingMarker = new Element('div')
+    scroller.appendChild(followingMarker)
+    const anchorText = { nodeType: 3, data: 'bottom and tail fixture line', parentElement: scroller }
+    const layout = { anchorTop: 1000 }
+    let caretCalls = 0
+    const originalCreateRange = fakeDom.document.createRange
+    fakeDom.document.createRange = () => {
+      let node = null
+      return {
+        setStart(value) { node = value },
+        setEnd() {},
+        getClientRects() {
+          if (node !== anchorText) return []
+          return [{ top: scroller.rect.top + layout.anchorTop - scroller.scrollTop, height: 20 }]
+        },
+        getBoundingClientRect() { return { top: 0, height: 0, width: 0 } },
+      }
+    }
+    fakeDom.document.caretRangeFromPoint = () => {
+      caretCalls += 1
+      return { startContainer: anchorText, startOffset: 5 }
+    }
+    const triggerResize = () => {
+      const observer = resizeObservers.find((item) => item.targets.has(scroller))
+      assert.ok(observer, 'the main scroller is observed by a ResizeObserver')
+      observer.callback([])
+    }
+
+    scrollAnchor.sync()
+    assert.equal(scrollAnchor.state().snapshot.mode, 'bottom', '100px above the floor is the bottom screen')
+    scroller.clientWidth = 560
+    scroller.scrollHeight = 2100
+    triggerResize()
+    assert.equal(scroller.scrollTop, 1600, 'bottom mode keeps the same 100px distance from the new floor')
+    assert.equal(caretCalls, 0, 'bottom mode never probes a text anchor')
+    scrollAnchor.settle()
+    assert.equal(scrollAnchor.state().snapshot.mode, 'bottom', 'the settled state is still bottom mode')
+
+    // DSH following-tail marker, then the 24px gap fallback.
+    followingMarker.setAttribute('data-chat-following-tail', '')
+    scroller.dispatch('scroll', {})
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(scrollAnchor.state().snapshot.mode, 'tail', 'the following-tail marker wins')
+    scroller.clientWidth = 460
+    scroller.scrollHeight = 2150
+    triggerResize()
+    assert.equal(scroller.scrollTop, 1750, 'tail mode stays pinned to the new floor (2150 - 400)')
+    scrollAnchor.settle()
+    followingMarker.removeAttribute('data-chat-following-tail')
+    scroller.scrollTop = 1740
+    scroller.dispatch('scroll', {})
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(scrollAnchor.state().snapshot.mode, 'tail', 'a 10px gap without the attribute is tail mode too')
+
+    // Reset to a centre situation, sync the width tracker, then a height-only resize.
+    scroller.clientWidth = 600
+    scroller.clientHeight = 400
+    scroller.scrollHeight = 2000
+    scroller.scrollTop = 800
+    layout.anchorTop = 1000
+    scroller.rect = { left: 100, top: 100, right: 700, bottom: 500, width: 600, height: 400 }
+    scroller.dispatch('scroll', {})
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(scrollAnchor.state().snapshot.mode, 'center', 'the reset lands back in centre mode')
+    triggerResize()
+    scrollAnchor.settle()
+    assert.equal(scroller.scrollTop, 800, 'a width sync with an already-correct anchor does not move the scroll position')
+    scroller.clientHeight = 300
+    scroller.rect = { left: 100, top: 100, right: 700, bottom: 400, width: 600, height: 300 }
+    triggerResize()
+    assert.equal(scroller.scrollTop, 800, 'a height-only resize is not a width reflow and never writes scrollTop')
+    assert.equal(scrollAnchor.state().locked, null, 'a height-only resize does not start a drag lock')
+
+    fakeDom.document.createRange = originalCreateRange
+    delete fakeDom.document.caretRangeFromPoint
+  }
+
   rmSync(TMP_HOME, { recursive: true, force: true })
   console.log('ALL CHECKS PASSED')
   if (logs.length > 0) console.log('host warnings: ' + logs.join(' | '))
