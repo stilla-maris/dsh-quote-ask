@@ -1143,7 +1143,9 @@ async function main() {
     otherScroller.scrollWidth = 1200
     otherScroller.clientWidth = 300
     otherPaneStrip.appendChild(otherScroller)
-    body.appendChild(otherPaneStrip)
+    // It lives in the same right-panel root, so it is a real candidate and
+    // loses only because our strip carries the title marker.
+    panel.appendChild(otherPaneStrip)
 
     const strip = new Element('div')
     strip.setAttribute('data-dockkit-strip', 'pane-side')
@@ -1159,6 +1161,12 @@ async function main() {
       const title = new Element('span')
       title.setAttribute('data-dockkit-tab-title', '')
       title.textContent = label
+      // Our sidebar.right.pane.tab.title seat renders this marker; the strip
+      // lookup must find the strip through it, never through the label words.
+      const mark = new Element('span')
+      mark.setAttribute('data-dsh-quote-ask-tab-title', '')
+      mark.textContent = label
+      title.appendChild(mark)
       tab.appendChild(title)
       scroller.appendChild(tab)
     }
@@ -1207,6 +1215,87 @@ async function main() {
     panel.removeAttribute('data-sidebar-right-open')
     scrollbar.sync()
     assert.equal(rail.style.display, 'none', 'rail hides while the right panel is collapsed')
+  }
+  // 1.2.10 — draggable gaps between the tabs of our right-sidebar strip.
+  {
+    const scrollbar = clientTest.scrollbar()
+    const Element = fakeDom.Element
+    const body = fakeDom.document.body
+    const resize = scrollbar.resize
+    assert.ok(resize && typeof resize.clampWidth === 'function' && typeof resize.resolve === 'function', 'tab resize test hooks present')
+
+    // Pure splitter math: both tabs clamp to [80, 420], the right tab gives /
+    // takes the same delta, and the left tab keeps following the pointer once
+    // the right tab hits its own limit.
+    assert.equal(resize.clampWidth(1), 80, 'width clamps to the 80px minimum')
+    assert.equal(resize.clampWidth(9999), 420, 'width clamps to the 420px maximum')
+    assert.equal(resize.clampWidth(Number.NaN), 80, 'non-finite width falls back to the minimum')
+    assert.deepEqual(resize.resolve(100, 100, 40), { left: 140, right: 80 }, 'dragging right widens the left tab and narrows the right one')
+    assert.deepEqual(resize.resolve(130, 100, -30), { left: 100, right: 130 }, 'dragging left shrinks the left tab and widens the right one')
+    assert.deepEqual(resize.resolve(100, 80, 500), { left: 420, right: 80 }, 'left stops at its maximum while the right stays at its minimum')
+    assert.deepEqual(resize.resolve(200, 80, -1000), { left: 80, right: 200 }, 'left stops at its minimum while the right takes the freed width')
+
+    function makeTab(id, label) {
+      const tab = new Element('div')
+      tab.setAttribute('role', 'tab')
+      tab.setAttribute('data-dockkit-tab', id)
+      tab.rect = { left: 0, top: 0, width: 100, height: 28 }
+      const title = new Element('span')
+      title.setAttribute('data-dockkit-tab-title', '')
+      title.textContent = label
+      // This strip has model-generated titles that contain none of the old
+      // 侧聊/引问 words: the marker alone must identify our strip.
+      const mark = new Element('span')
+      mark.setAttribute('data-dsh-quote-ask-tab-title', '')
+      mark.setAttribute('class', 'dsh-quote-ask-tab-title')
+      mark.textContent = label
+      title.appendChild(mark)
+      tab.appendChild(title)
+      return tab
+    }
+    function makeGap() {
+      const gap = new Element('div')
+      gap.setAttribute('class', 'slot')
+      return gap
+    }
+
+    const panel2 = new Element('div')
+    panel2.setAttribute('data-sidebar-right-session', 'session-main')
+    panel2.setAttribute('data-sidebar-right-open', 'true')
+    panel2.rect = { left: 900, top: 40, width: 420, height: 600 }
+    body.appendChild(panel2)
+    const strip2 = new Element('div')
+    strip2.setAttribute('data-dockkit-strip', 'pane-resize')
+    strip2.rect = { left: 900, top: 40, width: 420, height: 38 }
+    const scroller2 = new Element('div')
+    scroller2.setAttribute('data-dockkit-strip-tabs', 'pane-resize')
+    scroller2.rect = { left: 912, top: 50, width: 400, height: 28 }
+    scroller2.scrollWidth = 320
+    scroller2.clientWidth = 400
+    strip2.appendChild(scroller2)
+    panel2.appendChild(strip2)
+
+    const tabA = makeTab('tab-a', 'getline相关举例')
+    const tabB = makeTab('tab-b', 'vector相关举例')
+    const tabC = makeTab('tab-c', 'lambda相关举例')
+    const gap1 = makeGap()
+    const gap2 = makeGap()
+    for (const node of [tabA, gap1, tabB, gap2, tabC]) scroller2.appendChild(node)
+
+    function syncFakeWidths() {
+      for (const tab of [tabA, tabB, tabC]) {
+        const px = Number.parseInt(tab.style.width, 10)
+        if (Number.isFinite(px)) tab.rect.width = px
+      }
+    }
+
+    scrollbar.sync()
+    assert.equal(scrollbar.strip(), scroller2, 'marker-only (LLM-titled) side-chat strip is found without title words')
+    assert.equal(scrollbar.gaps().length, 2, 'two gaps between three tabs become draggable')
+    for (const gap of scrollbar.gaps()) assert.notEqual(gap.getAttribute('data-dsh-quote-ask-tab-gap'), null, 'gap carries the resize marker')
+    assert.ok((scroller2.listeners.get('pointerdown') ?? []).length >= 1, 'the strip listens for gap presses')
+    assert.equal(tabA.style.width, undefined, 'an untouched tab keeps the DSH default width')
+    assert.equal(scrollbar.rail().style.display, 'none', 'rail is hidden without overflow; gaps still work')
   }
   const forkCalls = []
   const createCalls = []
