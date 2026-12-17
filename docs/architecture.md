@@ -221,6 +221,32 @@ DSH 0.3 主对话的滚动容器是 `[data-conversation-content][data-conversati
   用假 `ResizeObserver` + 可改 `layout` 的假 DOM 模拟 600→520→480 的连续拖宽（同一锚点对象、`caretRangeFromPoint`
   只调 1 次、settle 后才重选）、底部 100px、`following-tail`、24px 回退、侧栏内容排除和纯高度变化不写 `scrollTop`。
 
+## 宽度动画期间的同帧二次重排（1.2.14）
+
+1.2.13 的最终锚定是对的，但 300ms 的 `grid-template-columns` 过渡期间文字会上下跳。原因是 DSH 的宽度变量
+（`--dsh-conversation-column-width`，`ConversationWidthControls.tsx:191-201` 的 `ResizeObserver` 回调里发布）
+与插件的 observer 在**同一帧**的投递顺序：插件的 observer 在插件 `apply()` 时就创建了（早于会话挂载），回调先跑；
+它先按当前（还没换新变量的）排版补一次，接着 DSH 的回调才写宽度变量，正文按新列宽**再重排一次**，然后才绘制——
+这一帧画出来仍是旧锚点（无头 Chromium 复现：中线偏移 24–72px，随折叠/展开方向变），下一帧的第一次 `compensate()`
+才把它拉回锁定位置，于是就跳。DSH 的变量更新来自它自己的 RO 回调，不是新的 `clientWidth` 变化，1.2.13 的
+`handleResize` 在 `nextWidth === width` 时直接 return，所以没有接住这第二次重排。
+
+修法（仍然只写 `scrollTop`，不改字号 / 行距 / 排版，不加 `overflow-anchor` 之类会与 DSH 抢着写的 style）：
+
+- 同一个 `ResizeObserver` 还观察 `[data-chat-flow]` 消息列（`syncScroller` 在 scroller 重挂时先 `unobserve` 旧 scroller
+  与旧列，再 observe 新 scroller 与新列；通过 `flowColumnWidth` 记录 `getBoundingClientRect().width`，是文字实际折行的盒子宽度）。
+- `handleResize`：`clientWidth` 没变、`locked !== null` 时，只有消息列宽度变了（`reflowed`，即 DSH 宽度变量造成的
+  同帧二次重排）才再调一次 `compensate()`——**同一个**锁定锚点、**同一个** `locked.anchorTop`，不重新
+  `caretRangeFromPoint`、不换锚点；这次补偿落在同一帧的第二次 RO 投递里，在绘制之前。
+- 列宽没变（纯高度变化、流式增长、composer 变高）时直接返回，维持 1.2.13「高度变化不补」；`clientWidth` 变了
+  仍是原来的进 episode / 锁锚点 / 220ms settle 路径。最终 center / bottom / tail 目标、24px / 一屏阈值、
+  一次 episode 一个锚点、只写 `scrollTop` 都不变（无头复现里 1.2.13 与 1.2.14 的最终 `scrollTop` 逐项一致；
+  settle 时锚点已在锁定位置，`compensate()` 不会再写）。
+- 测试：`test/verify.mjs` 新增两块假 DOM 模拟同一帧的两次 RO 投递：先宽度变化（列宽未变、不重排）→ 再列宽
+  400→340、anchorTop +120 的第二次 RO——断言第一趟不写、第二趟立即把 `scrollTop` 800→920（下一帧 920→1050），
+  settle 不动并释放、之后才重选中线；bottom 模式下同帧二次重排保持 100px 离底距离，锁定期内只改 `clientHeight`
+  的纯高度变化不写 `scrollTop` 且保留锁；并断言 scroller 与 `[data-chat-flow]` 都被同一个 observer 观察。
+
 ## 主对话引用的投递（1.2.1 修复）
 
 主对话的引用**不能**在 `turn/start` 里注入：`session/event` 是 append 之后的
@@ -328,7 +354,7 @@ files/terminal/browser 三条 + 本插件这条（order 40）共四条，默认�
 
 ## 测试
 
-`test/verify.mjs` 不依赖运行中的 DSH：它把 `DSH_HOME` 指向临时目录，mock 掉宿主 ctx（含 `permissionPresets` / `sandboxPolicy` / `approval` 三个权限服务及可重入检查）、HTTP request/response、DSH client module loader 和 DOM，然后真实 import 两个半区并跑完整契约。1.2.9 的用例覆盖：bind 后子会话日志与状态为只读 + never、主对话 `/permission` 不受影响、`/permission` 与裸 `sandbox/mode` 事件被微任务拉回、旧侧聊启动/懒恢复锁定、锁不上时 `agent/pre-step` reject、只读提示文案、权限按钮隐藏选择器。1.2.10 的用例覆盖：分隔线发现（只看 `data-dsh-quote-ask-tab-title` 标记、不看标题文字）、拖动时双向宽度、inline width 压过 dockkit 限制、标题省略号、宽度按 tab 持久化与重挂恢复、拖动后顶部滚动条 rail/thumb 重算、单 tab 无标记无宽度、tab 自己的 pointerdown 不被拦截。1.2.11 的用例覆盖：标题自然宽度上限（`fit` / `maxWidth`、Range 优先、scrollWidth 回退、无法测量时不设上限）、拖动按各自 max 夹、标题变短后 sync 回夹并持久化、双击 fit（含 80 下限、close 按钮与 gap 不触发、第二次 mousedown 防选字、不拦 click/pointerdown）、hover 只加粗中性竖线（无 brand 蓝、无 hover 底色块）、strip 切换时监听器清理与恢复。1.2.13 的用例覆盖：锚定模式阈值（24px / 一屏 / following-tail）、`clampScrollTop` 与 `resolveAnchoredScrollTop` 的 delta/clamp、假 `ResizeObserver` + 可改 `layout` 的假 DOM 连续拖宽（同一锚点对象、不重复探测中线、settle 校验）、底部 100px 保持离底距离、`following-tail` 与 24px 回退、侧栏内对话被排除、纯高度变化不写 `scrollTop`。适合在 CI 和提交前跑：
+`test/verify.mjs` 不依赖运行中的 DSH：它把 `DSH_HOME` 指向临时目录，mock 掉宿主 ctx（含 `permissionPresets` / `sandboxPolicy` / `approval` 三个权限服务及可重入检查）、HTTP request/response、DSH client module loader 和 DOM，然后真实 import 两个半区并跑完整契约。1.2.9 的用例覆盖：bind 后子会话日志与状态为只读 + never、主对话 `/permission` 不受影响、`/permission` 与裸 `sandbox/mode` 事件被微任务拉回、旧侧聊启动/懒恢复锁定、锁不上时 `agent/pre-step` reject、只读提示文案、权限按钮隐藏选择器。1.2.10 的用例覆盖：分隔线发现（只看 `data-dsh-quote-ask-tab-title` 标记、不看标题文字）、拖动时双向宽度、inline width 压过 dockkit 限制、标题省略号、宽度按 tab 持久化与重挂恢复、拖动后顶部滚动条 rail/thumb 重算、单 tab 无标记无宽度、tab 自己的 pointerdown 不被拦截。1.2.11 的用例覆盖：标题自然宽度上限（`fit` / `maxWidth`、Range 优先、scrollWidth 回退、无法测量时不设上限）、拖动按各自 max 夹、标题变短后 sync 回夹并持久化、双击 fit（含 80 下限、close 按钮与 gap 不触发、第二次 mousedown 防选字、不拦 click/pointerdown）、hover 只加粗中性竖线（无 brand 蓝、无 hover 底色块）、strip 切换时监听器清理与恢复。1.2.13 的用例覆盖：锚定模式阈值（24px / 一屏 / following-tail）、`clampScrollTop` 与 `resolveAnchoredScrollTop` 的 delta/clamp、假 `ResizeObserver` + 可改 `layout` 的假 DOM 连续拖宽（同一锚点对象、不重复探测中线、settle 校验）、底部 100px 保持离底距离、`following-tail` 与 24px 回退、侧栏内对话被排除、纯高度变化不写 `scrollTop`。1.2.14 的用例覆盖：同一帧的二次 `ResizeObserver` 投递（列宽变化 → 用同一锚点再次补偿，`scrollTop` 800→920→1050）、settle 后才重选中线、bottom 模式的同帧二次重排与离底距离、锁定期内的纯高度变化不写 `scrollTop`、`[data-chat-flow]` 列被观察、scroller 重挂（换会话）后旧 scroller 与旧列被 `unobserve` 且新列被观察。适合在 CI 和提交前跑：
 
 ```bash
 node test/verify.mjs

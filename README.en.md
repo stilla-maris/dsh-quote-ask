@@ -115,6 +115,12 @@ and the exact excerpt you selected.
    loading earlier, turn navigation and wheel/click scrolling never trigger
    compensation — only a content-width change does. Main conversation only;
    side-chat inner scrolling and other sidebar scroll areas are untouched.
+   Since 1.2.14 the transition itself is smooth too: DSH publishes its width
+   variables from its own ResizeObserver callbacks, which can reflow the message
+   column again in the same frame after our compensation. The plugin also
+   observes the `[data-chat-flow]` column and re-compensates the same locked
+   anchor before that frame is painted; final positions are unchanged and a
+   height-only change still never compensates.
 - **Top tab scrollbar**: when the tab strip holding the 引问 tab overflows, a thin
   scrollbar appears at the **top** of the strip; drag it, click the track to jump,
   or `Shift`+wheel to scroll sideways. The thumb tracks the pointer 1:1 while

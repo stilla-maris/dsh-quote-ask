@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The project follows
 [Semantic Versioning](https://semver.org/) while DSH itself is pre-1.0.
 
+## [1.2.14] - 2026-12-17
+
+### Fixed
+
+- **Smooth main-conversation width anchoring during the sidebar animation (1.2.13 follow-up).** 1.2.13 landed on the right final anchor, but the text jumped while the 300 ms `grid-template-columns` transition ran: DSH publishes `--dsh-conversation-column-width` from its own `ResizeObserver` callbacks, which can run after ours in the same frame, so the message column reflowed once more after that frame's compensation and the frame painted one reflow behind (24–72 px on the anchored line in a headless Chromium reproduction; the next frame snapped it back). The anchor `ResizeObserver` now also observes the `[data-chat-flow]` message column and tracks its rendered width. While an episode is locked, a resize observation whose column width changed (the width-variable reflow) compensates the same locked anchor again before the frame is painted — same `locked.anchorTop`, no new centre probe, still `scrollTop` only. Only the column's width triggers this second pass: a height-only change during a locked episode still never writes `scrollTop`. Centre / bottom / tail targets, the 24 px / one-screen thresholds, one anchor per episode and the 220 ms settle verification are unchanged, and the final positions match 1.2.13 exactly (fake-DOM tests: same-frame second pass moves 800 → 920 → 1050, settle stays 1050; bottom gap 100 px stays put; height-only no-op during a lock). Covered by two new fake-DOM blocks simulating the same-frame ResizeObserver second pass.
+- Change size: **net +276 lines**, measured against the 1.2.13 working tree with docs and tests included (4 consecutive commits, each ≤ 120: +38 client same-frame reflow fix, +108 centre same-frame tests, +91 bottom/height-only and remount tests, +39 docs/changelog/version).
+
 ## [1.2.13] - 2026-12-17
 
 ### Added
