@@ -417,6 +417,22 @@ async function main() {
   assert.equal(quietStep.messages.length, 1, 'no new quote: no priority instruction is added')
   assert.equal(quietStep.messages[0], quietQuestion, 'no new quote: the question is delivered untouched')
 
+  // 1.2.12 — several main quotes added in one round are one accumulated count
+  // and one instruction that lists each of them.
+  const multiA = await callRoute(routes, 'attach-main-quote', { mainSessionId: MAIN_SESSION_ID, quote: '多引用甲' })
+  const multiB = await callRoute(routes, 'attach-main-quote', { mainSessionId: MAIN_SESSION_ID, quote: '多引用乙' })
+  assert.equal(multiA.body.quoteCount, 1, 'first main quote of the round')
+  assert.equal(multiB.body.quoteCount, 2, 'same-round main quotes accumulate')
+  const multiQuestion = humanMessage('两条一起看')
+  const multiStep = await preStep[0](
+    { agent: mainAgent, turn: 9, step: 1, signal: { aborted: false }, messages: [multiQuestion] },
+    async () => ({ kind: 'accept', messages: [multiQuestion] }),
+  )
+  const multiText = multiStep.messages[1].content[0].text
+  assert.ok(multiText.includes('本轮新增引用共 2 条'), 'main round count accumulates same-round quotes')
+  assert.ok(multiText.includes('多引用甲') && multiText.includes('多引用乙'), 'both same-round main quotes are in the instruction')
+  sessionEvents[0]({ id: MAIN_SESSION_ID }, { type: 'turn/end', data: { turn: 9 } })
+
   // An aborted step must not consume the queue (R2): the quote stays pending so
   // the next real step can still deliver it.
   const abortAttached = await callRoute(routes, 'attach-main-quote', {
@@ -1870,6 +1886,42 @@ async function main() {
   assert.equal('mode' in sideTitleCalls.at(-1), false, 'legacy upgrade omits mode: deterministic, no LLM')
   const legacyEntry = JSON.parse(globalThis.window.localStorage.getItem('dsh-quote-ask.sessions.v1') || '{}')[legacySessionId]
   assert.equal(legacyEntry.title, '旧标题升级', 'legacy title is upgraded deterministically')
+
+  // 1.2.12 — append-quote returns roundAddedCount separately from the total;
+  // the client passes it through and the success toast names that number.
+  const quoteClientSource = readFileSync(clientPath, 'utf8')
+  assert.equal(clientTest.sideQuoteAddedToast(1), '已添加到侧聊引用（共1条）', 'toast names one new quote')
+  assert.equal(clientTest.sideQuoteAddedToast(2), '已添加到侧聊引用（共2条）', 'toast counts same-round additions')
+  assert.equal(clientTest.sideQuoteAddedToast(0), '已添加到侧聊引用（共0条）', 'toast stays truthful after a delete')
+  assert.ok(quoteClientSource.includes('setToast(sideQuoteAddedToast(result.roundAddedCount))'), 'the append success toast uses roundAddedCount')
+  assert.equal(quoteClientSource.includes('已添加引用片段'), false, 'the old total-count toast is gone')
+  assert.equal(quoteClientSource.includes('appendQuoteCount'), false, 'the menu no longer carries a total count')
+  assert.equal(quoteClientSource.includes('添加到当前侧聊引用（'), false, 'the current-side-chat menu item has no misleading count')
+  assert.equal(quoteClientSource.includes('添加到侧边聊天引用（'), false, 'the main-conversation menu item has no misleading count')
+  assert.ok(quoteClientSource.includes("'添加到当前侧聊引用'"), 'the current-side-chat menu label is kept')
+  assert.ok(quoteClientSource.includes("'添加到侧边聊天引用'"), 'the main-conversation menu label is kept')
+  const quoteCalls = []
+  globalThis.fetch = async (url, init) => {
+    const endpoint = String(url).split('/').pop()
+    quoteCalls.push({ endpoint, body: init && init.body ? JSON.parse(init.body) : {} })
+    if (endpoint === 'append-quote') return { ok: true, status: 200, async json() { return { ok: true, quoteCount: 3, roundAddedCount: 2 } } }
+    throw new Error('unexpected client host call ' + endpoint)
+  }
+  const appendedClient = await clientTest.appendQuoteToSideChat(clientCtx, firstSessionId, titledEntries[firstSessionId].sideChatId, '客户端追加的引用', null)
+  assert.equal(quoteCalls.length, 1, 'appendQuoteToSideChat posts once')
+  assert.equal(quoteCalls[0].endpoint, 'append-quote', 'appendQuoteToSideChat uses the append route')
+  assert.equal(appendedClient.quoteCount, 3, 'quoteCount stays the total')
+  assert.equal(appendedClient.roundAddedCount, 2, 'roundAddedCount is passed through from the host')
+  assert.equal(clientTest.sideQuoteAddedToast(appendedClient.roundAddedCount), '已添加到侧聊引用（共2条）', 'the toast shows this round count, not the total')
+  globalThis.fetch = async (url, init) => {
+    const endpoint = String(url).split('/').pop()
+    quoteCalls.push({ endpoint, body: init && init.body ? JSON.parse(init.body) : {} })
+    if (endpoint === 'append-quote') return { ok: true, status: 200, async json() { return { ok: true, quoteCount: 4 } } }
+    throw new Error('unexpected client host call ' + endpoint)
+  }
+  const legacyReply = await clientTest.appendQuoteToSideChat(clientCtx, firstSessionId, titledEntries[firstSessionId].sideChatId, '旧 host 追加的引用', null)
+  assert.equal(legacyReply.quoteCount, 4, 'an older host response without roundAddedCount still returns quoteCount')
+  globalThis.fetch = realFetch
 
   rmSync(TMP_HOME, { recursive: true, force: true })
   console.log('ALL CHECKS PASSED')
