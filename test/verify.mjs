@@ -825,6 +825,74 @@ async function main() {
   const removed = await callRoute(routes, 'remove-quote', { sideChatId, quote: '第二条引用片段' })
   assert.equal(removed.status, 200, 'remove-quote status')
   assert.equal(removed.body.quoteCount, 1, 'quote removed from marker')
+  assert.equal(removed.body.roundAddedCount, 1, 'removing a first-round quote drops it from the round count')
+
+  // 1.2.12 — side-chat round priority. Initial + pre-question quotes are new;
+  // a question consumes them; later additions are the next round's new quotes.
+  const sideQuestion = (text) => ({ role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
+  const sideStep = async (text, turn) => {
+    const question = sideQuestion(text)
+    return preStep[0](
+      { agent: { session: childLocked }, turn, step: 1, signal: { aborted: false }, messages: [question] },
+      async () => ({ kind: 'accept', messages: [question] }),
+    )
+  }
+  const sideMarkerNow = () => JSON.parse(readFileSync(join(SIDE_ROOT, sideChatId, 'marker.json'), 'utf8'))
+
+  const initialRound = await sideStep('先按这条引用讲', 2)
+  assert.equal(initialRound.messages.length, 2, 'side question gets one round instruction')
+  assert.equal(initialRound.messages[1].source.kind, 'dsh-quote-ask', 'side round instruction is plugin context')
+  const initialRoundText = initialRound.messages[1].content[0].text
+  assert.ok(initialRoundText.includes('本轮新增引用是本轮回答的主要依据'), 'side round instruction names the primary basis')
+  assert.ok(initialRoundText.includes('此前所有引用块、对话与回答都只是普通上下文'), 'side earlier quotes/answers are ordinary context')
+  assert.ok(initialRoundText.includes('冲突时以本轮引用为准'), 'side conflicts favour this round quotes')
+  assert.ok(initialRoundText.includes('本轮新增引用共 1 条'), 'the initial quote is the first round new quote')
+  assert.ok(initialRoundText.includes('被引用的关键片段'), 'the first round instruction repeats the new quote text')
+  assert.ok(initialRoundText.includes('紧邻选区的节选前后文'), 'the round instruction keeps the locating context')
+  assert.ok(initialRoundText.includes('只对第 2 轮有效'), 'side round instruction is scoped to payload.turn')
+  assert.equal(initialRoundText.includes('第二条引用片段'), false, 'a removed quote is not in the round instruction')
+  assert.equal(sideMarkerNow().roundConsumed.length, 1, 'the question consumes the first round quotes')
+
+  const noNewRound = await sideStep('这一问没有新引用', 3)
+  assert.equal(noNewRound.messages.length, 2, 'a no-new side question still gets one note')
+  const noNewRoundText = noNewRound.messages[1].content[0].text
+  assert.ok(noNewRoundText.includes('本轮没有新增引用'), 'a no-new round says so explicitly')
+  assert.ok(noNewRoundText.includes('不要把旧引用当作本轮回答的主要依据'), 'a no-new round does not present old quotes as primary')
+  assert.equal(noNewRoundText.includes('本轮新增引用共'), false, 'a no-new round reports no quote count')
+  assert.equal(noNewRoundText.includes('被引用的关键片段'), false, 'a no-new round does not re-list old quotes')
+
+  const roundAppendOne = await callRoute(routes, 'append-quote', { sideChatId, quote: '这一轮新加的第一条' })
+  assert.equal(roundAppendOne.status, 200, 'round append status')
+  assert.equal(roundAppendOne.body.quoteCount, 2, 'quoteCount stays the total')
+  assert.equal(roundAppendOne.body.roundAddedCount, 1, 'after a question the round count starts at 1')
+  const roundAppendTwo = await callRoute(routes, 'append-quote', { sideChatId, quote: '同一轮再加一条' })
+  assert.equal(roundAppendTwo.body.quoteCount, 3, 'quoteCount keeps counting the total')
+  assert.equal(roundAppendTwo.body.roundAddedCount, 2, 'same-round additions accumulate')
+  const roundRemoveNew = await callRoute(routes, 'remove-quote', { sideChatId, quote: '同一轮再加一条' })
+  assert.equal(roundRemoveNew.body.quoteCount, 2, 'removing a new quote reduces the total')
+  assert.equal(roundRemoveNew.body.roundAddedCount, 1, 'removing a this-round quote drops it from the round count')
+
+  const secondRound = await sideStep('只看这一轮新加的', 4)
+  const secondRoundText = secondRound.messages[1].content[0].text
+  assert.ok(secondRoundText.includes('本轮新增引用共 1 条'), 'the next quoted round counts only its own new quote')
+  assert.ok(secondRoundText.includes('这一轮新加的第一条'), 'the new quote text reaches the model')
+  assert.ok(secondRoundText.includes('只对第 4 轮有效'), 'the next round instruction is scoped to its own turn')
+  assert.equal(secondRoundText.includes('被引用的关键片段'), false, 'an old quote is not re-listed as this round basis')
+  assert.equal(secondRoundText.includes('同一轮再加一条'), false, 'a removed new quote is not in the instruction')
+
+  const nextAppend = await callRoute(routes, 'append-quote', { sideChatId, quote: '下一轮补的引用' })
+  assert.equal(nextAppend.body.roundAddedCount, 1, 'a fresh round after consumption starts from 1 again')
+  const thirdRound = await sideStep('再问下一轮', 5)
+  assert.ok(thirdRound.messages[1].content[0].text.includes('下一轮补的引用'), 'the newly added quote is the next round new quote')
+  assert.ok(thirdRound.messages[1].content[0].text.includes('本轮新增引用共 1 条'), 'the next round has exactly one new quote')
+
+  const addThenDrop = await callRoute(routes, 'append-quote', { sideChatId, quote: '加了又删的引用' })
+  assert.equal(addThenDrop.body.roundAddedCount, 1, 'a new quote is counted before it is deleted')
+  const dropOnlyNew = await callRoute(routes, 'remove-quote', { sideChatId, quote: '加了又删的引用' })
+  assert.equal(dropOnlyNew.body.roundAddedCount, 0, 'deleting the only new quote leaves zero new quotes')
+  const afterDropRound = await sideStep('删掉新引用后再问', 6)
+  const afterDropText = afterDropRound.messages[1].content[0].text
+  assert.ok(afterDropText.includes('本轮没有新增引用'), 'a round whose new quote was deleted reports no new quotes')
 
   const cleaned = await callRoute(routes, 'cleanup', { sideChatId, sessionId: CHILD_SESSION_ID })
   assert.equal(cleaned.status, 200, 'cleanup status')
