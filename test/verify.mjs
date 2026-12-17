@@ -417,6 +417,19 @@ async function main() {
   assert.equal(quietStep.messages.length, 1, 'no new quote: no priority instruction is added')
   assert.equal(quietStep.messages[0], quietQuestion, 'no new quote: the question is delivered untouched')
 
+  // 1.2.12 — a main quote deleted before the question no longer belongs to the round.
+  const doomed = await callRoute(routes, 'attach-main-quote', { mainSessionId: MAIN_SESSION_ID, quote: '删掉就不算的主引用' })
+  assert.equal(doomed.status, 200, 'doomed main quote attached')
+  const doomedRemoved = await callRoute(routes, 'remove-main-quote', { mainSessionId: MAIN_SESSION_ID, quote: '删掉就不算的主引用' })
+  assert.equal(doomedRemoved.status, 200, 'doomed main quote removed')
+  assert.equal(doomedRemoved.body.quoteCount, 0, 'removing the pending main quote empties the round')
+  const doomedQuestion = humanMessage('删完再问')
+  const doomedStep = await preStep[0](
+    { agent: mainAgent, turn: 10, step: 1, signal: { aborted: false }, messages: [doomedQuestion] },
+    async () => ({ kind: 'accept', messages: [doomedQuestion] }),
+  )
+  assert.equal(doomedStep.messages.length, 1, 'a deleted main quote produces no round instruction')
+
   // 1.2.12 — several main quotes added in one round are one accumulated count
   // and one instruction that lists each of them.
   const multiA = await callRoute(routes, 'attach-main-quote', { mainSessionId: MAIN_SESSION_ID, quote: '多引用甲' })
@@ -918,6 +931,33 @@ async function main() {
   assert.equal(existsSync(logDirectory), false, 'child session log removed')
   assert.equal(existsSync(join(PROJCACHE_DIR, CHILD_SESSION_ID + '.json')), false, 'child cache removed')
   assert.equal(existsSync(MAIN_CWD), true, 'main workspace untouched')
+
+  // 1.2.12 — a pre-1.2.12 marker has no roundConsumed: its stored quotes are
+  // old context, only quotes appended after the upgrade are new this round.
+  const legacyQuoteId = '91919191-9191-4191-8191-919191919191'
+  const legacyQuoteChild = 'session-91919191-9191-4191-8191-919191919191'
+  mkdirSync(join(SIDE_ROOT, legacyQuoteId), { recursive: true })
+  writeFileSync(join(SIDE_ROOT, legacyQuoteId, 'marker.json'), JSON.stringify({
+    version: 5, fork: true, sideChatId: legacyQuoteId, mainSessionId: MAIN_SESSION_ID, sessionId: legacyQuoteChild,
+    cwd: MAIN_CWD, sourceCwd: MAIN_CWD, sideDir: join(MAIN_CWD, 'side_chat', legacyQuoteId),
+    quotes: [{ text: '旧版留下的引用', anchor: null }], retiredQuotes: [], status: 'open', ownershipVerified: true,
+    createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z',
+  }), 'utf8')
+  const legacyQuoteSession = makeSession(legacyQuoteChild, MAIN_CWD)
+  liveSessions.set(legacyQuoteChild, legacyQuoteSession)
+  makeAgent(legacyQuoteChild)
+  const legacyAppend = await callRoute(routes, 'append-quote', { sideChatId: legacyQuoteId, quote: '升级后新加的引用' })
+  assert.equal(legacyAppend.body.quoteCount, 2, 'legacy marker keeps its old quote plus the new one')
+  assert.equal(legacyAppend.body.roundAddedCount, 1, 'only the post-upgrade quote is new in a legacy marker')
+  const legacyQuestion = sideQuestion('旧侧聊升级后的第一问')
+  const legacyStep = await preStep[0](
+    { agent: { session: legacyQuoteSession }, turn: 1, step: 1, signal: { aborted: false }, messages: [legacyQuestion] },
+    async () => ({ kind: 'accept', messages: [legacyQuestion] }),
+  )
+  const legacyRoundText = legacyStep.messages[1].content[0].text
+  assert.ok(legacyRoundText.includes('本轮新增引用共 1 条'), 'a legacy marker reports only the new quote')
+  assert.ok(legacyRoundText.includes('升级后新加的引用'), 'the post-upgrade quote is the legacy round new quote')
+  assert.equal(legacyRoundText.includes('旧版留下的引用'), false, 'a legacy old quote is not re-listed as new')
 
   // New open fork side chats survive a DSH restart; closed ones do not.
   const liveId = '33333333-3333-4333-8333-333333333333'
