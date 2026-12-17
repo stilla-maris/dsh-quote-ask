@@ -1217,25 +1217,40 @@ async function main() {
     assert.equal(rail.style.display, 'none', 'rail hides while the right panel is collapsed')
   }
   // 1.2.10 — draggable gaps between the tabs of our right-sidebar strip.
+  // 1.2.11 — the ceiling is each tab's title-fit width (not a fixed 420), a
+  // double-click snaps a tab to it, and the hover cue is only a neutral
+  // thicker hairline.
   {
     const scrollbar = clientTest.scrollbar()
     const Element = fakeDom.Element
     const body = fakeDom.document.body
     const resize = scrollbar.resize
     assert.ok(resize && typeof resize.clampWidth === 'function' && typeof resize.resolve === 'function', 'tab resize test hooks present')
+    assert.equal(typeof resize.fit, 'function', 'the title-fit helper is exposed')
+    assert.equal(typeof resize.maxWidth, 'function', 'the per-tab title max helper is exposed')
 
-    // Pure splitter math: both tabs clamp to [80, 420], the right tab gives /
-    // takes the same delta, and the left tab keeps following the pointer once
-    // the right tab hits its own limit.
-    assert.equal(resize.clampWidth(1), 80, 'width clamps to the 80px minimum')
-    assert.equal(resize.clampWidth(9999), 420, 'width clamps to the 420px maximum')
-    assert.equal(resize.clampWidth(Number.NaN), 80, 'non-finite width falls back to the minimum')
-    assert.deepEqual(resize.resolve(100, 100, 40), { left: 140, right: 80 }, 'dragging right widens the left tab and narrows the right one')
-    assert.deepEqual(resize.resolve(130, 100, -30), { left: 100, right: 130 }, 'dragging left shrinks the left tab and widens the right one')
-    assert.deepEqual(resize.resolve(100, 80, 500), { left: 420, right: 80 }, 'left stops at its maximum while the right stays at its minimum')
-    assert.deepEqual(resize.resolve(200, 80, -1000), { left: 80, right: 200 }, 'left stops at its minimum while the right takes the freed width')
+    // Title-fit width: measured title text + dockkit's 20px tab padding,
+    // rounded up; short titles keep the 80px floor so min <= max.
+    assert.equal(resize.fit(0), 80, 'a title shorter than the floor still fits at 80px')
+    assert.equal(resize.fit(37), 80, 'titles below 60px of text keep the 80px minimum')
+    assert.equal(resize.fit(60), 80, '60px of text + 20px padding lands exactly on the floor')
+    assert.equal(resize.fit(100), 120, 'a 100px title needs a 120px border-box tab')
+    assert.equal(resize.fit(120.2), 141, 'fractional text widths round up so no pixel is ellipsized')
+    // Clamp takes the tab's own ceiling; without a ceiling only the floor applies.
+    assert.equal(resize.clampWidth(1, 200), 80, 'width clamps to the 80px minimum')
+    assert.equal(resize.clampWidth(9999, 200), 200, 'width clamps to the tab title-fit maximum')
+    assert.equal(resize.clampWidth(9999), 9999, 'without a measured title there is no upper clamp')
+    assert.equal(resize.clampWidth(Number.NaN, 200), 80, 'non-finite width falls back to the minimum')
+    // Splitter math with per-tab maxima (left 200px, right 180px): the left
+    // tab follows the pointer, the right tab gives/takes the same delta, and
+    // neither may exceed its own title-fit max.
+    assert.deepEqual(resize.resolve(100, 100, 40, 200, 180), { left: 140, right: 80 }, 'dragging right widens the left tab and narrows the right one')
+    assert.deepEqual(resize.resolve(130, 100, -30, 200, 180), { left: 100, right: 130 }, 'dragging left shrinks the left tab and widens the right one')
+    assert.deepEqual(resize.resolve(100, 80, 500, 200, 180), { left: 200, right: 80 }, 'left stops at its own title-fit maximum while the right stays at its minimum')
+    assert.deepEqual(resize.resolve(200, 80, -1000, 200, 180), { left: 80, right: 180 }, 'left stops at its minimum while the right clamps at its own title-fit maximum')
+    assert.deepEqual(resize.resolve(180, 80, -100, 400, 150), { left: 80, right: 150 }, 'the right tab cannot grow past its own title-fit maximum')
 
-    function makeTab(id, label) {
+    function makeTab(id, label, textWidth) {
       const tab = new Element('div')
       tab.setAttribute('role', 'tab')
       tab.setAttribute('data-dockkit-tab', id)
@@ -1249,6 +1264,9 @@ async function main() {
       mark.setAttribute('data-dsh-quote-ask-tab-title', '')
       mark.setAttribute('class', 'dsh-quote-ask-tab-title')
       mark.textContent = label
+      // Fake layout: the title text's own width (no Range geometry in this
+      // DOM, so the measurement falls back to scrollWidth).
+      mark.scrollWidth = textWidth
       title.appendChild(mark)
       tab.appendChild(title)
       return tab
@@ -1275,9 +1293,11 @@ async function main() {
     strip2.appendChild(scroller2)
     panel2.appendChild(strip2)
 
-    const tabA = makeTab('tab-a', 'getline相关举例')
-    const tabB = makeTab('tab-b', 'vector相关举例')
-    const tabC = makeTab('tab-c', 'lambda相关举例')
+    // Title text widths (px) → title-fit max = ceil(text) + 20px tab padding:
+    // tab-a 180→200, tab-b 100→120, tab-c 100→120.
+    const tabA = makeTab('tab-a', 'getline相关举例', 180)
+    const tabB = makeTab('tab-b', 'vector相关举例', 100)
+    const tabC = makeTab('tab-c', 'lambda相关举例', 100)
     const gap1 = makeGap()
     const gap2 = makeGap()
     for (const node of [tabA, gap1, tabB, gap2, tabC]) scroller2.appendChild(node)
@@ -1296,6 +1316,21 @@ async function main() {
     assert.ok((scroller2.listeners.get('pointerdown') ?? []).length >= 1, 'the strip listens for gap presses')
     assert.equal(tabA.style.width, undefined, 'an untouched tab keeps the DSH default width')
     assert.equal(scrollbar.rail().style.display, 'none', 'rail is hidden without overflow; gaps still work')
+    assert.equal(resize.maxWidth(tabA), 200, 'tab-a max is its measured title text (180) + 20px padding')
+    assert.equal(resize.maxWidth(tabB), 120, 'tab-b max is its measured title text (100) + 20px padding')
+    assert.ok((scroller2.listeners.get('dblclick') ?? []).length >= 1, 'the strip listens for double-clicks')
+    // A non-quote-ask tab in the same strip falls back to dockkit's own title
+    // span; a tab with no title span at all has no measurable ceiling.
+    const otherTab = new Element('div')
+    otherTab.setAttribute('data-dockkit-tab', 'tab-other')
+    const otherTitle = new Element('span')
+    otherTitle.setAttribute('data-dockkit-tab-title', '')
+    otherTitle.scrollWidth = 60
+    otherTab.appendChild(otherTitle)
+    assert.equal(resize.maxWidth(otherTab), 80, 'a generic dockkit tab title is measured too (60 + 20 = 80)')
+    const bareTab = new Element('div')
+    bareTab.setAttribute('data-dockkit-tab', 'tab-bare')
+    assert.equal(resize.maxWidth(bareTab), null, 'a tab with no title span has no ceiling')
 
     // Drag gap1 40px right: the left tab follows the pointer, the right tab
     // gives up the same delta (clamped to 80px).
@@ -1345,13 +1380,14 @@ async function main() {
     for (const handler of windowListeners.get('pointermove') ?? []) handler({ pointerId: 21, clientX: 900, preventDefault() {} })
     assert.equal(tabA.style.width, beforeMove, 'pointermove after release no longer changes widths')
 
-    // Max / min clamps on a second gap: drag it far right, then far left.
+    // Title-fit max / min clamps on a second gap: drag it far right, then far
+    // left. tab-b cannot pass its own 120px fit, tab-c cannot pass its 120px.
     const gap2Now = scrollbar.gaps()[1]
     scroller2.dispatch('pointerdown', { target: gap2Now, button: 0, clientX: 600, pointerId: 22, preventDefault() {}, stopPropagation() {} })
     for (const handler of windowListeners.get('pointermove') ?? []) handler({ pointerId: 22, clientX: 1200, preventDefault() {} })
     await new Promise((resolve) => setTimeout(resolve, 0))
     syncFakeWidths()
-    assert.equal(tabB.style.width, '420px', 'the left tab clamps at the 420px maximum when dragged far right')
+    assert.equal(tabB.style.width, '120px', 'the left tab clamps at its own title-fit maximum (120px) when dragged far right')
     assert.equal(tabC.style.width, '80px', 'the right tab stays clamped at 80px')
     for (const handler of windowListeners.get('pointerup') ?? []) handler({ pointerId: 22 })
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -1360,15 +1396,19 @@ async function main() {
     await new Promise((resolve) => setTimeout(resolve, 0))
     syncFakeWidths()
     assert.equal(tabB.style.width, '80px', 'the left tab clamps at the 80px minimum when dragged far left')
-    assert.equal(tabC.style.width, '420px', 'the right tab takes the freed width and clamps at 420px')
+    assert.equal(tabC.style.width, '120px', 'the right tab takes the freed width and clamps at its own title-fit maximum')
+    for (const handler of windowListeners.get('pointermove') ?? []) handler({ pointerId: 23, clientX: -1600, preventDefault() {} })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(tabB.style.width, '80px', 'dragging further left keeps the left tab at its minimum')
+    assert.equal(tabC.style.width, '120px', 'the right tab cannot grow past its own title-fit maximum')
     for (const handler of windowListeners.get('pointerup') ?? []) handler({ pointerId: 23 })
     await new Promise((resolve) => setTimeout(resolve, 0))
 
     // A React remount (switching the active tab remounts the strip) hands back
     // fresh elements: widths are re-applied by data-dockkit-tab.
-    const tabA2 = makeTab('tab-a', 'getline相关举例')
-    const tabB2 = makeTab('tab-b', 'vector相关举例')
-    const tabC2 = makeTab('tab-c', 'lambda相关举例')
+    const tabA2 = makeTab('tab-a', 'getline相关举例', 180)
+    const tabB2 = makeTab('tab-b', 'vector相关举例', 100)
+    const tabC2 = makeTab('tab-c', 'lambda相关举例', 100)
     const gap12 = makeGap()
     const gap22 = makeGap()
     for (const node of [tabA2, gap12, tabB2, gap22, tabC2]) node.parentElement = scroller2
@@ -1377,13 +1417,14 @@ async function main() {
     assert.equal(scrollbar.gaps().length, 2, 'fresh gaps are discovered after a remount')
     assert.equal(tabA2.style.width, '190px', 'remounted tab-a restores its persisted width')
     assert.equal(tabB2.style.width, '80px', 'remounted tab-b restores its persisted width')
-    assert.equal(tabC2.style.width, '420px', 'remounted tab-c restores its persisted width')
+    assert.equal(tabC2.style.width, '120px', 'remounted tab-c restores its persisted width')
 
     // Reload: reading localStorage again clamps stored widths and restores the
     // DSH default for a tab with no stored width.
     globalThis.window.localStorage.setItem(resize.storageKey, JSON.stringify({ 'tab-a': 9999 }))
     resize.reload()
-    assert.equal(tabA2.style.width, '420px', 'a reload clamps an out-of-range stored width to the maximum')
+    assert.equal(tabA2.style.width, '200px', 'a reload clamps an out-of-range stored width to the measured title-fit maximum')
+    assert.equal(JSON.parse(globalThis.window.localStorage.getItem(resize.storageKey))['tab-a'], 200, 'the clamped width is persisted back')
     assert.equal(tabB2.style.width, '', 'a tab missing from storage returns to the DSH default')
     assert.equal(tabB2.getAttribute('data-dsh-quote-ask-tab-resized'), null, 'its resized marker is cleared too')
 
@@ -1397,7 +1438,7 @@ async function main() {
     singleScroller.rect = { left: 912, top: 50, width: 400, height: 28 }
     singleScroller.clientWidth = 400
     singleScroller.scrollWidth = 400
-    const singleTab = makeTab('tab-solo', 'getline相关举例')
+    const singleTab = makeTab('tab-solo', 'getline相关举例', 180)
     singleScroller.appendChild(singleTab)
     singlePanel.appendChild(singleScroller)
     panel2.removeAttribute('data-sidebar-right-open')
@@ -1408,6 +1449,9 @@ async function main() {
     assert.equal(singleTab.style.width, undefined, 'a single untouched tab keeps the DSH default width')
     assert.equal(singleTab.getAttribute('data-dsh-quote-ask-tab-resized'), null, 'a single untouched tab is not marked')
     assert.equal(scrollbar.rail().style.display, 'none', 'no scrollbar for a single tab')
+    assert.equal((scroller2.listeners.get('pointerdown') ?? []).length, 0, 'the old strip loses the pointerdown resize listener')
+    assert.equal((scroller2.listeners.get('mousedown') ?? []).length, 0, 'the old strip loses the selection listener')
+    assert.equal((scroller2.listeners.get('dblclick') ?? []).length, 0, 'the old strip loses the double-click listener')
 
     // Reopening the side-chat strip restores its width from storage, and a press
     // on a tab (not a gap) is left to DSH's own tab activation / tab drag.
@@ -1415,7 +1459,8 @@ async function main() {
     panel2.setAttribute('data-sidebar-right-open', 'true')
     scrollbar.sync()
     assert.equal(scrollbar.strip(), scroller2, 'the side-chat strip is chosen again')
-    assert.equal(tabA2.style.width, '420px', 'width returns from storage after toggling away and back')
+    assert.equal(tabA2.style.width, '200px', 'width returns from storage after toggling away and back')
+    assert.ok((scroller2.listeners.get('dblclick') ?? []).length >= 1, 'the resize listeners come back with the chosen strip')
     let tabDefaultPrevented = false
     let tabStopped = false
     scroller2.dispatch('pointerdown', {
