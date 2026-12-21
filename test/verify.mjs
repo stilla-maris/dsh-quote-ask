@@ -1351,6 +1351,7 @@ async function main() {
     getSnapshot() { return { archivedSessionIds: this.archived, items: [], pinnedSessionIds: [], state: 'ready', phase: 'ready', error: null } },
     subscribe(listener) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } },
   }
+  const closedTabs = []
   const clientCtx = {
     effect(cb) { cb(); return () => {} },
     workspaces: { list: workspaceState },
@@ -1364,7 +1365,11 @@ async function main() {
     },
     resources: { register() { return () => {} } },
     sidebarRightTabs: { register(def) { registered.tabs.push(def); return () => {} } },
-    sidebarRight: { registerCloseHandler(kind, fn) { registered.close.push({ kind, fn }); return () => {} }, openResource() {} },
+    sidebarRight: {
+      registerCloseHandler(kind, fn) { registered.close.push({ kind, fn }); return () => {} },
+      openResource() {},
+      closeIn(sessionId, tabId) { closedTabs.push({ sessionId, tabId }) },
+    },
     sessions: {
       list: { getSnapshot: () => ({ byId: {} }) },
       async create() { return CHILD_SESSION_ID },
@@ -2540,6 +2545,90 @@ async function main() {
     assert.equal(scroller.scrollTop, 1800, '1.2.14: a height-only resize after settle never writes scrollTop either')
     assert.equal(scrollAnchor.state().locked, null, '1.2.14: a height-only resize does not start a new lock')
     chatContent.remove()
+  }
+
+  // ---- archive cascade (new): archived-main side chats lose their browser state ----
+  {
+    const archivedMainA = 'session-71000000-0000-4000-8000-000000000001'
+    const archivedMainB = 'session-71000000-0000-4000-8000-000000000002'
+    const keptMain = 'session-71000000-0000-4000-8000-000000000003'
+    const archivedSideA = 'session-72000000-0000-4000-8000-000000000001'
+    const archivedSideB = 'session-72000000-0000-4000-8000-000000000002'
+    const keptSide = 'session-72000000-0000-4000-8000-000000000003'
+    const ls = globalThis.window.localStorage
+    function savedSidebar(owner, tabs, activeTabId) {
+      var ids = Object.keys(tabs)
+      return JSON.stringify({ bySession: { [owner]: { layout: {
+        nodes: { pane1: { kind: 'pane', id: 'pane1', host: 'dock', tabs: ids, activeTabId: activeTabId } },
+        tabs: tabs, rootId: 'pane1', floats: [], activePaneId: 'pane1', expanded: true, mode: 'push',
+      }, minted: 9 } } })
+    }
+    ls.setItem('dsh-quote-ask.sessions.v1', JSON.stringify({
+      [archivedSideA]: { sideChatId: '73000000-0000-4000-8000-000000000001', sessionId: archivedSideA, mainSessionId: archivedMainA, fork: true, quotes: [], createdAt: 1 },
+      [archivedSideB]: { sideChatId: '73000000-0000-4000-8000-000000000002', sessionId: archivedSideB, mainSessionId: archivedMainB, fork: true, quotes: [], createdAt: 2 },
+      [keptSide]: { sideChatId: '73000000-0000-4000-8000-000000000003', sessionId: keptSide, mainSessionId: keptMain, fork: true, quotes: [], createdAt: 3 },
+    }))
+    ls.setItem('dsh-quote-ask.quote-history.v1', JSON.stringify({
+      [archivedMainA]: [{ text: 'main A history', quotes: ['keep main A'] }],
+      [archivedMainB]: [{ text: 'main B history', quotes: ['keep main B'] }],
+      [archivedSideA]: [{ text: 'side A history', quotes: ['drop'] }],
+      [archivedSideB]: [{ text: 'side B history', quotes: ['drop'] }],
+      [keptMain]: [{ text: 'kept main history', quotes: ['keep'] }],
+      [keptSide]: [{ text: 'kept side history', quotes: ['keep'] }],
+    }))
+    for (const side of [archivedSideA, archivedSideB, keptSide]) {
+      ls.setItem('dsh.conversation.' + side, JSON.stringify({ draft: { text: 'draft ' + side } }))
+      ls.setItem('dsh.conversation.' + side + '.view', '{"mode":"chat"}')
+      ls.setItem('dsh.sidebar-right.v1.' + side, JSON.stringify({ bySession: { [side]: { layout: { nodes: {}, tabs: {}, rootId: 'pane1', floats: [], activePaneId: 'pane1', expanded: false, mode: 'push' }, minted: 0 } } }))
+    }
+    const layoutA = savedSidebar(archivedMainA, {
+      tab7: { id: 'tab7', kind: 'files', contentId: 'dsh-resource://files/main-a', title: 'main-a files' },
+      tab8: { id: 'tab8', kind: 'quoteask', contentId: 'dsh-resource://quoteask/session/' + archivedSideA, title: 'archived side A' },
+    }, 'tab8')
+    const layoutB = savedSidebar(archivedMainB, {
+      tab9: { id: 'tab9', kind: 'quoteask', contentId: 'dsh-resource://quoteask/session/' + archivedSideB, title: 'archived side B' },
+    }, 'tab9')
+    const layoutKept = savedSidebar(keptMain, {
+      tab10: { id: 'tab10', kind: 'quoteask', contentId: 'dsh-resource://quoteask/session/' + keptSide, title: 'kept side' },
+    }, 'tab10')
+    ls.setItem('dsh.sidebar-right.v1.' + archivedMainA, layoutA)
+    ls.setItem('dsh.sidebar-right.v1.' + archivedMainB, layoutB)
+    ls.setItem('dsh.sidebar-right.v1.' + keptMain, layoutKept)
+    workspaceState.archived = [archivedMainA, archivedMainB]
+    for (const listener of [...workspaceState.listeners]) listener()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const entriesAfter = JSON.parse(ls.getItem('dsh-quote-ask.sessions.v1') || '{}')
+    assert.deepEqual(Object.keys(entriesAfter), [keptSide], 'archived-main side entries removed; the unarchived side entry is kept')
+    const historyAfter = JSON.parse(ls.getItem('dsh-quote-ask.quote-history.v1') || '{}')
+    assert.equal(historyAfter[archivedSideA], undefined, 'archived side quote-history key removed')
+    assert.equal(historyAfter[archivedSideB], undefined, 'second archived side quote-history key removed')
+    assert.equal(historyAfter[archivedMainA].length, 1, 'archived main own quote-history key kept')
+    assert.equal(historyAfter[archivedMainB].length, 1, 'second archived main own quote-history key kept')
+    assert.equal(historyAfter[keptSide].length, 1, 'unarchived side quote-history kept')
+    assert.equal(historyAfter[keptMain].length, 1, 'unarchived main quote-history kept')
+    assert.equal(ls.getItem('dsh.conversation.' + archivedSideA), null, 'archived side draft removed')
+    assert.equal(ls.getItem('dsh.conversation.' + archivedSideA + '.view'), null, 'archived side draft subkey removed')
+    assert.notEqual(ls.getItem('dsh.conversation.' + keptSide), null, 'unarchived side draft kept')
+    assert.equal(ls.getItem('dsh.sidebar-right.v1.' + archivedSideA), null, 'archived side own sidebar state removed')
+    assert.notEqual(ls.getItem('dsh.sidebar-right.v1.' + keptSide), null, 'unarchived side sidebar state kept')
+    const layoutAAfter = JSON.parse(ls.getItem('dsh.sidebar-right.v1.' + archivedMainA)).bySession[archivedMainA].layout
+    assert.equal(layoutAAfter.tabs.tab8, undefined, 'quoteask tab pointing at the archived side removed from the saved main layout')
+    assert.ok(layoutAAfter.tabs.tab7 !== undefined, 'other plugin tab in the same saved layout kept')
+    assert.deepEqual(layoutAAfter.nodes.pane1.tabs, ['tab7'], 'pane tab list drops only the removed quoteask tab')
+    assert.equal(layoutAAfter.nodes.pane1.activeTabId, 'tab7', 'activeTabId falls back to the surviving tab')
+    const layoutBAfter = JSON.parse(ls.getItem('dsh.sidebar-right.v1.' + archivedMainB)).bySession[archivedMainB].layout
+    assert.deepEqual(layoutBAfter.tabs, {}, 'the only quoteask tab of the second archived main is removed')
+    assert.equal(layoutBAfter.nodes.pane1.activeTabId, undefined, 'empty pane drops its activeTabId')
+    assert.equal(ls.getItem('dsh.sidebar-right.v1.' + keptMain), layoutKept, 'unarchived main saved layout is untouched')
+    assert.equal(clientTest.archive().isSuppressed(archivedSideA), true, 'archived side close handler is suppressed')
+    assert.ok(closedTabs.some((item) => item.sessionId === archivedMainA && item.tabId === 'tab8'), 'the live quoteask tab of the archived main is closed')
+    assert.ok(closedTabs.some((item) => item.sessionId === archivedMainB && item.tabId === 'tab9'), 'the live quoteask tab of the second archived main is closed')
+    assert.deepEqual(closedTabs.filter((item) => item.sessionId === keptMain), [], 'unarchived main tabs are never closed')
+    registered.close[0].fn(archivedMainA, { kind: 'quoteask', contentId: 'dsh-resource://quoteask/session/' + archivedSideA })
+    assert.equal(ls.getItem('dsh-quote-ask.closed-sessions.v1'), null, 'the suppressed close handler does not run cancelAndCleanup (/cleanup would unarchive)')
+    assert.equal(clientTest.archive().reap(workspaceState.archived), 0, 'reaping archived sides twice is an idempotent no-op')
+    workspaceState.archived = []
+    for (const listener of [...workspaceState.listeners]) listener()
   }
 
   rmSync(TMP_HOME, { recursive: true, force: true })
