@@ -1189,6 +1189,16 @@ async function main() {
     assert.equal(existsSync(join(SIDE_ROOT, legacyQuoteId)), true, 'startup reconciliation leaves the legacy unarchived side chat alone')
   }
 
+  // side-status: the client boot query — a candidate is alive iff its fork marker still exists.
+  {
+    const status = await callRoute(routes, 'side-status', { sessionIds: [liveChild, archiveSideSessionId, 'session-nope'] })
+    assert.equal(status.status, 200, 'side-status status')
+    assert.equal(status.body.ok, true, 'side-status ok')
+    assert.deepEqual(status.body.alive, [liveChild], 'side-status reports only the candidate whose marker still exists')
+    const emptyStatus = await callRoute(routes, 'side-status', { sessionIds: [] })
+    assert.deepEqual(emptyStatus.body.alive, [], 'side-status accepts an empty candidate list')
+  }
+
   // Client bundle registration.
   const clientPath = join(PACKAGE_DIR, 'lib', 'client', 'index.js')
   const registered = { slots: [], tabs: [], close: [] }
