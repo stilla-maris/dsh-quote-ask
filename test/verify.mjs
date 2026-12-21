@@ -9,7 +9,7 @@
  * fork-side-chat UI extensions still register.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -1197,6 +1197,20 @@ async function main() {
     assert.deepEqual(status.body.alive, [liveChild], 'side-status reports only the candidate whose marker still exists')
     const emptyStatus = await callRoute(routes, 'side-status', { sessionIds: [] })
     assert.deepEqual(emptyStatus.body.alive, [], 'side-status accepts an empty candidate list')
+    // Only a missing side root counts as "nothing alive"; an unreadable root is
+    // an error, never a reason to let the client prune every fork entry.
+    renameSync(SIDE_ROOT, SIDE_ROOT + '.hold')
+    writeFileSync(SIDE_ROOT, 'not a directory', 'utf8')
+    let unreadable
+    try {
+      unreadable = await callRoute(routes, 'side-status', { sessionIds: [liveChild] })
+    } finally {
+      rmSync(SIDE_ROOT, { force: true })
+      renameSync(SIDE_ROOT + '.hold', SIDE_ROOT)
+    }
+    assert.equal(unreadable.status, 500, 'side-status reports an unreadable side root instead of alive: []')
+    const restored = await callRoute(routes, 'side-status', { sessionIds: [liveChild] })
+    assert.deepEqual(restored.body.alive, [liveChild], 'side-status works again after the side root is restored')
   }
 
   // Client bundle registration.
