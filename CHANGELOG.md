@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The project follows
 [Semantic Versioning](https://semver.org/) while DSH itself is pre-1.0.
 
+## [Unreleased]
+
+### Fixed
+
+- **Switching between side-chat tabs no longer rebuilds the whole side-chat conversation.** The `quoteask` tab type now passes DSH's `keepMounted: true` in its `sidebarRightTabs.register` definition. DSH's dockkit keeps a visited side-chat body mounted while its tab is inactive and only hides it (`hidden` + `inert`) instead of unmounting it; switching back reads the still-live resource/session state and shows the existing DOM, so the entire conversation tree (Markdown parsing, DSH scroll restoration and the plugin's DOM observers) is not rebuilt on every switch. A side chat still mounts on first visit and is released when its tab closes as before.
+- Change size: **net +9 lines**, measured with `git diff --numstat` (client +1, test +1, changelog +7).
+
 ## [1.1.0] - 2026-12-17
 
 v1.0.0 之后的首个大版本：把此前全部更新合并为一个 1.1.0 发布。

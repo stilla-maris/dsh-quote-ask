@@ -1272,6 +1272,7 @@ async function main() {
   client.apply(clientCtx)
   assert.equal(registered.tabs.length, 1, 'side tab registered')
   assert.equal(registered.tabs[0].kind, 'quoteask', 'quoteask tab kind')
+  assert.equal(registered.tabs[0].keepMounted, true, 'keepMounted: visited side-chat bodies stay mounted when switching tabs')
   assert.ok(registered.slots.some((slot) => slot.name === 'conversation.input.left'), 'quote chip registered')
   assert.ok(registered.slots.some((slot) => slot.name === 'sidebar.right.pane.tab.title' && slot.key === 'dsh-quote-ask'), 'live tab title registered')
   assert.equal(registered.close.length, 1, 'close handler registered')
