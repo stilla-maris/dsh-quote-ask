@@ -1164,6 +1164,31 @@ async function main() {
     assert.equal(Object.prototype.hasOwnProperty.call(JSON.parse(readFileSync(join(SIDE_ROOT, 'journal.json'), 'utf8')).pending, finalizeSideChatId), false, 'finalize retires the journal entry')
   }
 
+  // ---- archive cascade: startup reconciliation uses the registry archive set ----
+  {
+    const bootMainA = 'session-d3333333-3333-4333-8333-333333333333'
+    const bootMainB = 'session-d4444444-4444-4444-8444-444444444444'
+    const bootSideA = 'd3333333-2222-4222-8222-222222222222'
+    const bootSideASession = 'session-d3333333-5555-4555-8555-555555555555'
+    const bootSideB = 'd4444444-2222-4222-8222-222222222222'
+    const bootSideBSession = 'session-d4444444-5555-4555-8555-555555555555'
+    writeArchiveFork(bootSideA, bootSideASession, bootMainA)
+    writeArchiveFork(bootSideB, bootSideBSession, bootMainB)
+    const bootSideALog = sessionLogDirectory(bootSideASession, MAIN_CWD, host)
+    writeProjectionCache(bootSideASession, MAIN_CWD)
+    const boot = makeHostContext()
+    boot.workspaceRegistry.archivedSessionIds = [bootMainA, bootMainB, 'session-d5555555-5555-4555-8555-555555555555']
+    host.apply(boot.ctx)
+    assert.equal((boot.listeners.get('workspace/session-archived') ?? []).length, 1, 'the startup host registers the archive listener')
+    assert.equal(typeof boot.effects.get('quote-ask: archive side chat listener'), 'function', 'the archive listener is effect-scoped')
+    await waitFor(() => !existsSync(join(SIDE_ROOT, bootSideA)) && !existsSync(join(SIDE_ROOT, bootSideB)), 'startup reconciliation cleans old archived-main side chats (supports archive all)')
+    assert.equal(existsSync(bootSideALog), false, 'startup reconciliation removes the archived side session log')
+    assert.equal(existsSync(join(PROJCACHE_DIR, bootSideASession + '.json')), false, 'startup reconciliation removes the archived side projection cache')
+    assert.equal(existsSync(join(SIDE_ROOT, liveId)), true, 'startup reconciliation leaves an unarchived main side chat alone')
+    assert.equal(existsSync(join(SIDE_ROOT, oldLiveId)), true, 'startup reconciliation leaves other unarchived open fork markers alone')
+    assert.equal(existsSync(join(SIDE_ROOT, legacyQuoteId)), true, 'startup reconciliation leaves the legacy unarchived side chat alone')
+  }
+
   // Client bundle registration.
   const clientPath = join(PACKAGE_DIR, 'lib', 'client', 'index.js')
   const registered = { slots: [], tabs: [], close: [] }
