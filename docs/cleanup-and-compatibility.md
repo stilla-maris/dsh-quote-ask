@@ -1,7 +1,7 @@
 # 清理与兼容性说明
 
 > 面向使用者和二次开发者：关闭侧聊到底删了什么、为什么没走 archive、会和哪些插件产生交集。
-> 本文件描述 **1.2.9（fork 侧聊 + 只读锁定）** 的实际行为；删除路径都以 `lib/index.js` 为准。
+> 本文件描述 **1.2.9（fork 侧聊 + 只读锁定）** 以来（含 Unreleased 归档级联清理）的实际行为；删除路径都以 `lib/index.js` 为准。
 
 ## 一、关闭侧聊时删除什么
 
@@ -32,14 +32,25 @@
 - 第 5 秒：再删一次晚写的 projcache/spill；
 - 第 20 秒：再删一次并移除 journal 凭证；
 - 如果 DSH 在 20 秒内被强杀，下次启动的 sweep 会完成同样的收尾。
+- 归档主对话触发的级联清理沿用完全相同的节奏（见本节末尾「归档主对话」）。
 
 正常关闭并保持 DSH 运行 20 秒后，`quote-ask` 根目录只剩状态文件 `journal.json`，`pending` 为空对象
 （`main-quotes/` 可能因当前主对话的待发送附件而存在，那属于主对话功能，不属于侧聊）。
 **侧聊的聊天内容、日志、缓存、草稿、映射、凭证都不再存在。**
 
+### 归档主对话（Unreleased：归档即焚）
+
+- 在左侧归档一个主对话（单个，或 workspace 的「归档全部」）时，宿主监听 DSH 的 `workspace/session-archived`（在 `workspaceRegistry` 的写队列里派发，监听器只登记后台任务并立即返回）。凡是 marker 的 `mainSessionId` 等于被归档主对话 id 的 fork 侧聊，都走与关闭相同的 `cleanupSideChat` 安全路径；**侧聊自己被归档（archive all 也会把它列进归档集合）不匹配这个条件**，不会把侧聊当主对话删。
+- 清理前先取消仍在跑的侧聊 turn：`agents.get(sideSessionId).cancel({ kind: 'user' })`（与 DSH 自己的 archive-stop 同一 API，不 `keepInbox`，排队输入一并丢弃），再 `whenIdle()` 等它 settle（最多 4 秒）；随后立即清理一次（journal 进入 `verify`），沿用 5 秒再删、20 秒再删并移除 journal 凭证的节奏。
+- 启动对账：`ctx.inject(['workspaceRegistry'])` 就绪后，用 `archivedSessionIds` 再扫一遍 marker。`fork:true` 且 `status:'open'` 的旧侧聊即使被普通 sweep 跳过，只要 `mainSessionId ∈ archivedSessionIds` 也会被清理；这覆盖升级前、离线期间和崩溃留下的历史归档。重复归档、重复对账都是幂等的；缺日志/缺 cache（只剩 marker）也能凭 marker 的 `ownershipVerified` 证明走完清理。
+- 浏览器半区：订阅工作区客户端模型（`workspaces.list` 的 `getSnapshot()/subscribe()`；归档集合来自 DSH 的权威 `archivedSessionIds`）。对 `dsh-quote-ask.sessions.v1` 中 `mainSessionId ∈ archivedSessionIds` 的侧聊清掉：sessions.v1 entry、`dsh-quote-ask.quote-history.v1` 的该侧聊 session key（主对话自己的 key 保留）、`dsh.conversation.<side>` 草稿、`dsh.sidebar-right.v1.<side>`、已保存布局里指向它的 quoteask 标签（别的插件标签保留），并 `sidebarRight.closeIn` 关掉还开着的该侧聊标签（关标签处理器被抑制，不走会 `unarchiveSession` 的 `/cleanup` 路由）。旧残留（Host 已删 marker 但浏览器仍留着 fork entry）在启动/连上工作区 baseline 时由同一个归档对账清掉。
+- **不可逆**：归档可在 DSH 里取消归档（主对话日志/主工作区不动，主对话能回来），但已删的侧聊不会回来。
+- 明确不做：不按标题/首句推测归属，不删没有 marker 的孤儿 projection cache（包括只有推断父关系的旧孤儿）；只按 marker 的 `mainSessionId` 硬关联。
+
 ### 明确不删除
 
 - 主对话的会话日志、projection cache、草稿、右侧栏主对话 tab；
+- 未归档主对话的所有侧聊（含正在使用的那个）；归档主对话时主对话自己的 `quote-history` key 也保留；
 - 其他会话、其他插件的数据；
 - 你自己的主工作区文件——只删 `side_chat/<sideChatId>/` 这一个目录；
 - `$DSH_HOME/quote-ask/journal.json` 本身（插件状态文件；正常关闭后为空）。
@@ -64,7 +75,7 @@ fork 侧聊**跨重启保留**：
   Host 销毁阶段不会删它们，启动 sweep 也会跳过 `open` 的 fork 侧聊。1.2.9 起，旧 open 侧聊在
   启动时（session 已存活）或 `agent/created` 懒恢复时被重新锁为只读 + never；这一步只 append
   权限事件，不改 marker / 历史消息。
-- 只有当你关掉标签页时才会清理该侧聊（见上表）。
+- 只有当你关掉标签页、或把主对话归档时，才会清理该侧聊（见上表「归档主对话」）。
 - 启动 sweep 负责的是另一类残留：`prepared`（fork 了但没绑定成功）、`closing`、没有 marker 的
   旧目录、以及 v1.1 的空白会话侧聊（旧实现不再维护，首次启动即清理）。
 - `Ctrl+R` 页面刷新不影响侧聊：Host 进程和子会话仍然存活。
@@ -115,8 +126,9 @@ marker、右侧栏 tab 都还在；关闭标签页仍走原有 cleanup。
 - **多个往输入框加控件的插件**：`conversation.input.left` 是列表 slot，各自注册，不互相覆盖。
 - **另一个也接管「聊天区选中文本右键菜单」的插件**：可能出现两个菜单叠加；本插件只 `preventDefault`，
   不阻塞其他监听者。若遇到，二选一或给本插件提交 issue 增加开关。
-- **另一个插件「归档全部会话」**：会把侧聊也归档，从而触发上面的 archive gate；这是 DSH 平台行为，
-  不影响其他会话。
+- **另一个插件「归档全部会话」**：会把侧聊也归档，触发 DSH 的 archive gate；从 Unreleased 起，
+  归档主对话（含归档全部）还会触发本插件的级联清理：主对话的 fork 侧聊会被不可逆地删除，
+  主对话本身与日志保持归档（可取消归档）。
 - **DSH 大版本升级**：`package.json` 的 `engines.dsh` 是 `>=0.3.0-rc.1 <0.5.0-0`。0.2.x 不再支持
   （1.2.2 起路由鉴权交给框架，需要 0.3+）；0.4.x 已声明在范围内但未逐版验证；0.5 及以上（含
   预览版）会让插件拒绝加载（功能消失但不会拖垮 DSH），需要重新适配。1.2.9 的只读锁使用 DSH

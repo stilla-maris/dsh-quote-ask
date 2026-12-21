@@ -3,7 +3,7 @@
 > **Since 1.2.0**: side chats are forks of the main conversation, so the provider prefix cache is reused. **Since 1.2.9 a side chat is read-only**: the Host pins its session to sandbox `read-only` + approval policy `never`, so it cannot write files or request a sandbox escalation; the legacy `side_chat/<id>/` folder is still created and cleaned but no longer receives output. Quotes are appended as compact context messages — the quoted text plus a minimal locating snippet — after the fork prefix; the full anchor stays Host-side. No `system prompt`, no `context.md`. Closing a side chat deletes that folder and the child session artifacts; old 1.1 side chats are cleaned up.
 
 > Quote Ask (引问) for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Desktop.
-> Select text in the main conversation → right-click → attach it to the next main-chat question or ask a temporary side chat that **sees the main conversation context** but **shows no inherited history**. Close its tab and every side-chat artifact is deleted.
+> Select text in the main conversation → right-click → attach it to the next main-chat question or ask a temporary side chat that **sees the main conversation context** but **shows no inherited history**. Close its tab, or archive the main conversation (single or archive all), and every side-chat artifact is deleted — archiving is irreversible for side chats.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![DSH Desktop](https://img.shields.io/badge/DeepSeek%20Harness%20Desktop-0.3.0--rc.1-4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
@@ -144,15 +144,34 @@ and the exact excerpt you selected.
   `origin: 'side'`, so DSH itself hides the side chat from the left list and its
   search and points the main view's row back at the parent conversation. This is
   display only — the session, `side_chat/` folder, marker and right-sidebar tab
-  remain; closing the tab is what cleans up. Side chats created before 1.2.5
-  have no origin and still show in the list (no migration). DSH's archive
-  feature is not used (it would block model steps).
+  remain; closing the tab — or archiving the main conversation — is what cleans
+  up. Side chats created before 1.2.5 have no origin and still show in the list
+  (no migration). DSH's archive feature is not used for a side chat itself (it
+  would block model steps); archiving a main conversation deletes its side chats
+  (see the archive cascade bullet).
 - **Delete on close**: the side chat's `side_chat/<id>/` directory, child session
   log, projection cache, spill data, and cleanup proof are removed; the main
   conversation and main workspace are never touched.
+- **Archiving a main conversation deletes all its side chats (Unreleased)**:
+  archiving a main conversation (single or archive all) makes the Host listen to
+  DSH's `workspace/session-archived`. Every fork side chat whose marker
+  `mainSessionId` is that archived id has its live turn cancelled
+  (`agent.cancel({ kind: 'user' })`, queued input discarded), is awaited to idle,
+  then goes through the same safe cleanup as closing a tab (marker, child session
+  log, projection cache, `side_chat/<id>/`, spill, the 5s/20s re-delete and the
+  journal finalize). Startup reconciles `workspaceRegistry.archivedSessionIds`
+  for archives made before this feature or while DSH was not running. The client
+  subscribes to the workspace client model's archive set: it removes the
+  `dsh-quote-ask.sessions.v1` entry, the side's `quote-history` session key (the
+  main's own key stays), the draft, the side's own sidebar state and quoteask tabs
+  in saved layouts, and closes a live side-chat tab. Unarchived mains' side chats,
+  the main conversation's log/cache/quote history and other plugins' tabs are
+  never touched. **Archiving is irreversible for side chats: unarchiving the main
+  brings back the main conversation, never its side chats.**
 - **Side chats survive restarts**: open fork side chats (and their titles/quotes)
-  are restored after a DSH restart; they are cleaned up only when you close the
-  tab. A page reload (`Ctrl+R`) also keeps them.
+  are restored after a DSH restart; they are cleaned up when you close the tab or
+  archive the main conversation (side chats of an archived main do not come back
+  on unarchive). A page reload (`Ctrl+R`) also keeps them.
 - **Pending quotes survive restarts**: quotes attached with “Add to conversation”
   but not yet asked stay in `main-quotes/<session>.json` across a full DSH
   restart and are still delivered to the next human question. On startup and
@@ -226,10 +245,12 @@ the main conversation exactly as a normal forked DSH conversation would. Its
 only extra request is the side-chat title call: after
 the first round ends it sends that round's quote, question and assistant answer
 (bounded to 4096 bytes, never inherited history) through the side chat's own
-provider/model. There is no telemetry. On close it deletes the `side_chat/<id>/`
-folder, plugin marker/journal, the child session log, projection cache, spill
-data, browser draft, and the cleanup proof. Open
-side chats survive a DSH restart and are removed only when their tab is closed.
+provider/model. There is no telemetry. On close — or when the main conversation
+is archived — it deletes the `side_chat/<id>/` folder, plugin marker/journal, the
+child session log, projection cache, spill data, browser draft, and the cleanup
+proof. Open side chats survive a DSH restart and are removed when their tab is
+closed or their main conversation is archived; unarchiving the main never brings
+its side chats back.
 The main conversation and main workspace are never modified. Side-chat
 sessions are pinned to sandbox `read-only` + approval `never` (1.2.9); the
 permission picker is hidden in side chats only and the main conversation's

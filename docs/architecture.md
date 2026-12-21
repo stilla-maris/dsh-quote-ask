@@ -8,8 +8,8 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
 
 | 文件 | 运行环境 | 职责 |
 |---|---|---|
-| `lib/index.js` | DSH 宿主 | 准备 `side_chat/<id>/` 与 marker、绑定 fork 子会话并锁定只读、注入只读边界与引用、注册 HTTP 路由、清理侧聊产物、启动清扫 |
-| `lib/client/index.js` | DSH 渲染进程 | 右侧栏 tab、fork 子会话渲染、隐藏继承历史、引用 chip、选中文字右键菜单、侧聊标题（模型生成）、顶部标签栏滚动条与可拖标签分隔线、主对话宽度变化时的滚动锚定、关闭标签页 |
+| `lib/index.js` | DSH 宿主 | 准备 `side_chat/<id>/` 与 marker、绑定 fork 子会话并锁定只读、注入只读边界与引用、注册 HTTP 路由、清理侧聊产物、启动清扫、归档主对话的侧聊级联清理 |
+| `lib/client/index.js` | DSH 渲染进程 | 右侧栏 tab、fork 子会话渲染、隐藏继承历史、引用 chip、选中文字右键菜单、侧聊标题（模型生成）、顶部标签栏滚动条与可拖标签分隔线、主对话宽度变化时的滚动锚定、关闭标签页、归档主对话后的侧聊状态清理 |
 
 `cordis.patch.yml` 只插入一条 Host row，并把这个 row 限制在 `profileContext.name === 'desktop'` 时启用；Web profile 即使误装也不会挂载。
 
@@ -33,7 +33,8 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
    随后 `POST /bind` 写入 marker。fork 子会话的 **cwd 保持主工作区**（这样前缀缓存可复用）；
    `side_chat/<id>/` 仍会创建、清理，但不再是输出目录，也不是 cwd。`origin: 'side'` 让 DSH 的 workspace tree 把侧聊从
    左侧列表和搜索里隐藏，并让主视图的当前会话行回溯到父对话；它只影响可见性，会话、目录、
-   marker 和标签页都还在，关闭标签页仍走原来的清理。1.2.5 之前建的侧聊没有 `origin`，仍会
+   marker 和标签页都还在，关闭标签页仍走原来的清理；主对话归档会把它的侧聊级联清理（见第 10 步）。
+   1.2.5 之前建的侧聊没有 `origin`，仍会
    出现在左侧列表（不迁移：DSH 没有公开接口改 session header）。
 
 4. **绑定与注入**
@@ -139,11 +140,19 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
 
 9. **重启**
    `open` 状态的 fork 侧聊 **跨重启保留**（标题、引用、tab 一起恢复）；宿主只在用户关闭
-   tab 时清理。启动清扫只处理 `prepared`/`closing` 残留、旧版 markerless 目录和 v1.1 侧聊。
+   tab 或主对话归档时清理。启动清扫只处理 `prepared`/`closing` 残留、旧版 markerless 目录和 v1.1 侧聊。
    1.2.9 起，旧 open 侧聊的 session 若已在运行，`lockOpenSideChats()` 在启动时直接锁为只读；
    懒加载的会在 `agent/created` 时锁定（旧历史里已有的旧写入提示不能改，权限由新策略覆盖）。
    「添加至对话」的 `pending` 也跨重启保留（1.2.7）：启动与退出时 `normalizeMainQuoteStore()`
    逐文件只留归一化后的 `pending`，`active` 清空、`turnActive` 置 false，空状态删文件。
+
+10. **归档主对话 → 级联清理侧聊（Unreleased）**
+    - 触发：宿主 `ctx.inject(['workspaceRegistry'])` 后注册 `scoped.on('workspace/session-archived', ({ sessionId }) => queueMicrotask(...))`，监听器本身不 await（该事件在 registry 的写队列 `admitArchiveFollowUp` 里 `ctx.parallel` 派发，必须立即返回）。`cleanupArchivedSideChats(scoped, { mainSessionId })` 只匹配 `marker.fork === true` 且 `marker.mainSessionId === sessionId` 的侧聊（`mainSessionId === sessionId` 的损坏 marker 跳过）；侧聊自己的 session 被归档不会命中。
+    - 启动对账：同一个 inject 回调里再调一次 `cleanupArchivedSideChats(scoped)`：`workspaceRegistry.archivedSessionIds` 是权威归档集合，扫描全部 fork marker 中 `mainSessionId ∈ archivedSessionIds` 的侧聊。`sweepSideChats` 照旧跳过 `fork && open`；归档对账是独立于它的另一条路径，因此升级前/离线期间/崩溃遗留的 open 侧聊也会被清。`sweepSideChats` 还负责消费上次崩溃留下的 journal `verify` 条目。
+    - live 安全：清理前 `stopSideChatForArchive` 用 `agents.get(sessionId)` 找 live Agent，`cancel({ kind: 'user' })`（与 DSH archive-stop 同一 API，不保留 inbox）后 `Promise.race(whenIdle(), 4s)` 等 turn settle；再调 `cleanupSideChat({ sideChatId }, { scoped, finalize: false })`，由 `runArchivedSideChatCleanup` 对 outcome 调 `scheduleCloseFinalize`（5s 再删 `finalize:false`、20s 再删 `finalize:true` 并清 journal）。
+    - 防重复：模块级 `archiveCleanupInFlight` Set 按 sideChatId 去重；marker 已删后再次触发时 `archivedSideChatTargets` 扫不到目标（幂等）。
+    - 客户端：`ctx.inject(['workspaces'], ...)` 后 `installArchivedSideChatReaper` 订阅 `workspaces.list` 的 `getSnapshot()/subscribe()`；归档集合变化时 `reapArchivedSideChats` 找 `dsh-quote-ask.sessions.v1` 中 `entry.mainSessionId ∈ archived` 的条目，逐个 `archiveSuppressClose[id]=true`、`stopSideChatAutoTitle`、`forgetLocalSession`（草稿 + graveyard）、`removeSessionEntry`、`removeQuoteHistoryForSession`（只删该侧聊 key）、删 `dsh.sidebar-right.v1.<side>`，再 `scrubSideChatTabsFromSavedLayouts()` 并 `closeStaleQuoteAskTabs`（300/1200/2600ms 重试 `sidebarRight.closeIn`）。`installCloseHandler` 遇到 `archiveSuppressClose` 的会话直接 return，避免走 `/cleanup`（那条路由会 `unarchiveSession`、动归档集合）。
+    - 白名单：只看 marker 的 `mainSessionId` 和 `sessions.v1` 的 `mainSessionId`；未归档主对话的侧聊不动，主对话日志/projcache/quote-history 主 key、其他插件 tab 不动；不推断没有 marker 的孤儿 cache。
 
 ## 顶部标签栏滚动条
 
