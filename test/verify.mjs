@@ -1345,8 +1345,19 @@ async function main() {
   await import(pathToFileURL(clientPath).href)
   const client = globalThis.__clientExports
   assert.ok(client && typeof client.apply === 'function', 'client loads')
+  const workspaceState = {
+    archived: [],
+    listeners: new Set(),
+    getSnapshot() { return { archivedSessionIds: this.archived, items: [], pinnedSessionIds: [], state: 'ready', phase: 'ready', error: null } },
+    subscribe(listener) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } },
+  }
   const clientCtx = {
     effect(cb) { cb(); return () => {} },
+    workspaces: { list: workspaceState },
+    inject(deps, callback) {
+      if (deps.indexOf('workspaces') !== -1) callback(clientCtx)
+      return () => {}
+    },
     slots: {
       inject(name, register) { if (['sidebar.right.pane.tab', 'sidebar.right.pane.tab.title', 'sidebar.right.tab.guide.entry', 'shell.overlay', 'conversation.input.left', 'plugins.detail.section'].includes(name)) register() },
       register(options, component) { registered.slots.push({ ...options, component }); return () => {} },
