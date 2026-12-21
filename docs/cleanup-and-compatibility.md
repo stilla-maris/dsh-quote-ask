@@ -44,6 +44,7 @@
 - 清理前先取消仍在跑的侧聊 turn：`agents.get(sideSessionId).cancel({ kind: 'user' })`（与 DSH 自己的 archive-stop 同一 API，不 `keepInbox`，排队输入一并丢弃），再 `whenIdle()` 等它 settle（最多 4 秒）；随后立即清理一次（journal 进入 `verify`），沿用 5 秒再删、20 秒再删并移除 journal 凭证的节奏。
 - 启动对账：`ctx.inject(['workspaceRegistry'])` 就绪后，用 `archivedSessionIds` 再扫一遍 marker。`fork:true` 且 `status:'open'` 的旧侧聊即使被普通 sweep 跳过，只要 `mainSessionId ∈ archivedSessionIds` 也会被清理；这覆盖升级前、离线期间和崩溃留下的历史归档。重复归档、重复对账都是幂等的；缺日志/缺 cache（只剩 marker）也能凭 marker 的 `ownershipVerified` 证明走完清理。
 - 浏览器半区：订阅工作区客户端模型（`workspaces.list` 的 `getSnapshot()/subscribe()`；归档集合来自 DSH 的权威 `archivedSessionIds`）。对 `dsh-quote-ask.sessions.v1` 中 `mainSessionId ∈ archivedSessionIds` 的侧聊清掉：sessions.v1 entry、`dsh-quote-ask.quote-history.v1` 的该侧聊 session key（主对话自己的 key 保留）、`dsh.conversation.<side>` 草稿、`dsh.sidebar-right.v1.<side>`、已保存布局里指向它的 quoteask 标签（别的插件标签保留），并 `sidebarRight.closeIn` 关掉还开着的该侧聊标签（关标签处理器被抑制，不走会 `unarchiveSession` 的 `/cleanup` 路由）。旧残留（Host 已删 marker 但浏览器仍留着 fork entry）在启动/连上工作区 baseline 时由同一个归档对账清掉。
+- 旧残留自愈：浏览器启动时还用只读宿主路由 `POST /dsh-quote-ask/side-status` 核对 `sessions.v1` 里的 fork entry——marker 已不存在的条目（旧清理漏掉的、主未归档的也算）走同一套客户端清理丢掉；marker 仍在的条目保留，查询失败则什么都不动。
 - **不可逆**：归档可在 DSH 里取消归档（主对话日志/主工作区不动，主对话能回来），但已删的侧聊不会回来。
 - 明确不做：不按标题/首句推测归属，不删没有 marker 的孤儿 projection cache（包括只有推断父关系的旧孤儿）；只按 marker 的 `mainSessionId` 硬关联。
 

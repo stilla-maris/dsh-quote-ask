@@ -164,10 +164,14 @@ and the exact excerpt you selected.
   subscribes to the workspace client model's archive set: it removes the
   `dsh-quote-ask.sessions.v1` entry, the side's `quote-history` session key (the
   main's own key stays), the draft, the side's own sidebar state and quoteask tabs
-  in saved layouts, and closes a live side-chat tab. Unarchived mains' side chats,
-  the main conversation's log/cache/quote history and other plugins' tabs are
-  never touched. **Archiving is irreversible for side chats: unarchiving the main
-  brings back the main conversation, never its side chats.**
+  in saved layouts, and closes a live side-chat tab. At startup the client also
+  asks the read-only Host `POST /dsh-quote-ask/side-status` and drops any
+  `sessions.v1` fork entry whose marker is gone (an old cleanup the browser
+  missed; the main need not be archived) through the same client cleanup; entries
+  with a live marker stay. Unarchived mains' side chats, the main conversation's
+  log/cache/quote history and other plugins' tabs are never touched. **Archiving
+  is irreversible for side chats: unarchiving the main brings back the main
+  conversation, never its side chats.**
 - **Side chats survive restarts**: open fork side chats (and their titles/quotes)
   are restored after a DSH restart; they are cleaned up when you close the tab or
   archive the main conversation (side chats of an archived main do not come back

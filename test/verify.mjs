@@ -2641,6 +2641,41 @@ async function main() {
     for (const listener of [...workspaceState.listeners]) listener()
   }
 
+  // ---- boot self-heal: fork entries whose marker is gone are pruned via side-status ----
+  {
+    const ls = globalThis.window.localStorage
+    const deadSide = 'session-72000000-0000-4000-8000-000000000009'
+    const liveSide = 'session-72000000-0000-4000-8000-000000000008'
+    const liveMain = 'session-71000000-0000-4000-8000-000000000008'
+    const entriesNow = JSON.parse(ls.getItem('dsh-quote-ask.sessions.v1') || '{}')
+    const keptSides = Object.keys(entriesNow)
+    entriesNow[deadSide] = { sideChatId: '73000000-0000-4000-8000-000000000009', sessionId: deadSide, mainSessionId: 'session-71000000-0000-4000-8000-000000000007', fork: true, quotes: [], createdAt: 7 }
+    entriesNow[liveSide] = { sideChatId: '73000000-0000-4000-8000-000000000008', sessionId: liveSide, mainSessionId: liveMain, fork: true, quotes: [], createdAt: 8 }
+    ls.setItem('dsh-quote-ask.sessions.v1', JSON.stringify(entriesNow))
+    ls.setItem('dsh.conversation.' + deadSide, '{"draft":{"text":"dead entry"}}')
+    const calls = []
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async (url, options) => {
+      calls.push({ url: String(url), body: JSON.parse(options.body) })
+      return { ok: true, status: 200, json: async () => ({ ok: true, alive: [liveSide, ...keptSides] }) }
+    }
+    let pruned = 0
+    try {
+      pruned = await clientTest.archive().prune()
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+    assert.equal(pruned, 1, 'boot prune removes one dead fork entry')
+    const entriesAfter = JSON.parse(ls.getItem('dsh-quote-ask.sessions.v1') || '{}')
+    assert.equal(entriesAfter[deadSide], undefined, 'fork entry whose marker is gone is removed')
+    assert.notEqual(entriesAfter[liveSide], undefined, 'fork entry with a live marker is kept')
+    assert.deepEqual(Object.keys(entriesAfter).sort(), [...keptSides, liveSide].sort(), 'kept entries are untouched')
+    assert.equal(ls.getItem('dsh.conversation.' + deadSide), null, 'dead fork entry draft removed')
+    assert.equal(calls.length, 1, 'one host side-status query')
+    assert.ok(calls[0].url.includes('/dsh-quote-ask/side-status'), 'the query goes to the side-status route')
+    assert.deepEqual(calls[0].body.sessionIds.slice().sort(), Object.keys(entriesNow).sort(), 'the query names every fork entry candidate')
+  }
+
   rmSync(TMP_HOME, { recursive: true, force: true })
   console.log('ALL CHECKS PASSED')
   if (logs.length > 0) console.log('host warnings: ' + logs.join(' | '))
