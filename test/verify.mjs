@@ -138,6 +138,11 @@ function makeHostContext() {
   const routes = new Map()
   const listeners = new Map()
   const effects = new Map()
+  const workspaceRegistry = {
+    archivedSessionIds: [],
+    async archiveSession() {},
+    async unarchiveSession() {},
+  }
   const scope = {
     on(event, callback) {
       const list = listeners.get(event) ?? []
@@ -182,7 +187,7 @@ function makeHostContext() {
         }
       }
       if (service === 'workspaceRegistry') {
-        return { async archiveSession() {}, async unarchiveSession() {} }
+        return workspaceRegistry
       }
       if (service === 'permissionPresets') return permissionMocks.permissionPresets
       if (service === 'sandboxPolicy') return permissionMocks.sandboxPolicy
@@ -220,7 +225,7 @@ function makeHostContext() {
       },
     },
   }
-  return { ctx: scope, routes, listeners, effects }
+  return { ctx: scope, routes, listeners, effects, workspaceRegistry }
 }
 
 const injectedBySession = new Map()
@@ -264,6 +269,16 @@ function sessionLogDirectory(sessionId, cwd, host) {
   mkdirSync(directory, { recursive: true })
   writeFileSync(join(directory, 'session.v4.jsonl.zstd'), 'fake', 'utf8')
   return directory
+}
+
+/** Poll a synchronous predicate while async host work (archive cleanup) settles. */
+async function waitFor(predicate, message) {
+  const deadline = Date.now() + 3000
+  while (Date.now() < deadline) {
+    if (predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.ok(predicate(), message)
 }
 
 async function main() {
@@ -1063,6 +1078,91 @@ async function main() {
   assert.equal(noQuestionTitle.status, 200, 'side-title status without a question')
   assert.equal(noQuestionTitle.body.questionFound, false, 'no question detected yet')
   assert.equal(noQuestionTitle.body.title, '', 'no title before the first question')
+
+  // ---- archive cascade (new): a newly archived main cleans its fork side chats ----
+  function writeArchiveFork(sideChatId, sessionId, mainSessionId) {
+    mkdirSync(join(SIDE_ROOT, sideChatId), { recursive: true })
+    writeFileSync(join(SIDE_ROOT, sideChatId, 'marker.json'), JSON.stringify({
+      version: 5, fork: true, sideChatId, mainSessionId, sessionId,
+      cwd: MAIN_CWD, sourceCwd: MAIN_CWD, sideDir: join(MAIN_CWD, 'side_chat', sideChatId),
+      quotes: [], retiredQuotes: [], status: 'open', ownershipVerified: true,
+      createdAt: '2026-12-20T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z',
+    }), 'utf8')
+  }
+  const archiveMainId = 'session-d1111111-1111-4111-8111-111111111111'
+  const archiveSideChatId = 'd1111111-2222-4222-8222-222222222222'
+  const archiveSideSessionId = 'session-d1111111-3333-4333-8333-333333333333'
+  const noLogSideChatId = 'd2222222-2222-4222-8222-222222222222'
+  const noLogSideSessionId = 'session-d2222222-3333-4333-8333-333333333333'
+  {
+    writeArchiveFork(archiveSideChatId, archiveSideSessionId, archiveMainId)
+    const archiveSideWorkspace = join(MAIN_CWD, 'side_chat', archiveSideChatId)
+    mkdirSync(archiveSideWorkspace, { recursive: true })
+    writeFileSync(join(archiveSideWorkspace, 'old-output.txt'), 'legacy output', 'utf8')
+    const archiveSideLog = sessionLogDirectory(archiveSideSessionId, MAIN_CWD, host)
+    writeProjectionCache(archiveSideSessionId, MAIN_CWD)
+    writeArchiveFork(noLogSideChatId, noLogSideSessionId, archiveMainId) // log/cache already gone
+    const archiveIdle = { release: null, waiting: false }
+    const archiveAgent = {
+      status: 'running',
+      cancelCalls: [],
+      whenIdleCalls: 0,
+      cancel(cause, options) { this.cancelCalls.push({ cause, options }); this.status = 'idle' },
+      whenIdle() {
+        this.whenIdleCalls += 1
+        archiveIdle.waiting = true
+        return new Promise((resolve) => { archiveIdle.release = resolve })
+      },
+      get session() { return liveSessions.get(archiveSideSessionId) },
+    }
+    liveSessions.set(archiveSideSessionId, makeSession(archiveSideSessionId, MAIN_CWD))
+    injectedBySession.set(archiveSideSessionId, archiveAgent)
+    writeProjectionCache(MAIN_SESSION_ID, MAIN_CWD)
+    const mainLog = sessionLogDirectory(MAIN_SESSION_ID, MAIN_CWD, host)
+    const archiveEvents = listeners.get('workspace/session-archived') ?? []
+    assert.equal(archiveEvents.length, 1, 'one workspace/session-archived listener registered')
+    assert.equal(archiveEvents[0]({ sessionId: archiveMainId }), undefined, 'the archive listener returns immediately (no await in the registry write queue)')
+    await waitFor(() => archiveIdle.waiting, 'archive cleanup waits for the cancelled side turn to settle')
+    assert.equal(archiveAgent.cancelCalls.length, 1, 'the live side Agent is cancelled')
+    assert.deepEqual(archiveAgent.cancelCalls[0].cause, { kind: 'user' }, 'cancel uses the user cause, like DSH archive-stop')
+    assert.ok(archiveAgent.cancelCalls[0].options === undefined || archiveAgent.cancelCalls[0].options.keepInbox !== true, 'queued side input is discarded')
+    assert.equal(existsSync(join(SIDE_ROOT, archiveSideChatId)), true, 'nothing is deleted while the cancelled side turn is still settling')
+    archiveIdle.release()
+    await waitFor(() => !existsSync(join(SIDE_ROOT, archiveSideChatId)) && !existsSync(join(SIDE_ROOT, noLogSideChatId)), 'archive event cleans the archived main side chats')
+    assert.equal(existsSync(archiveSideLog), false, 'archived side session log removed')
+    assert.equal(existsSync(join(PROJCACHE_DIR, archiveSideSessionId + '.json')), false, 'archived side projection cache removed')
+    assert.equal(existsSync(archiveSideWorkspace), false, 'archived side_chat folder removed')
+    assert.equal(existsSync(join(PROJCACHE_DIR, MAIN_SESSION_ID + '.json')), true, 'main conversation projection cache untouched')
+    assert.equal(existsSync(mainLog), true, 'main conversation session log untouched')
+    assert.equal(existsSync(join(SIDE_ROOT, liveId)), true, 'unarchived main conversation side chat untouched (whitelist)')
+    assert.equal(existsSync(join(SIDE_ROOT, oldLiveId)), true, 'unarchived open fork marker untouched')
+    const journalAfterArchive = JSON.parse(readFileSync(join(SIDE_ROOT, 'journal.json'), 'utf8')).pending
+    assert.equal(journalAfterArchive[archiveSideChatId].phase, 'verify', 'first pass keeps the journal verify entry')
+    assert.equal(journalAfterArchive[noLogSideChatId].proofKind, 'live', 'missing log/cache still proves ownership from the marker')
+    assert.equal(archiveEvents[0]({ sessionId: archiveMainId }), undefined, 'a repeated archive event returns immediately')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.equal((await hooks.cleanupArchivedSideChats(ctx, { mainSessionId: archiveMainId })).length, 0, 'repeated cleanup is an idempotent no-op')
+    archiveEvents[0]({ sessionId: liveChild })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.equal(existsSync(join(SIDE_ROOT, liveId)), true, 'archiving a side-chat session is not mistaken for archiving its main')
+    assert.equal(archiveAgent.whenIdleCalls, 1, 'the idle wait happened once')
+  }
+
+  // A second archived main proves the journal finalize contract without timer races.
+  const finalizeMainId = 'session-d6666666-6666-4666-8666-666666666666'
+  const finalizeSideChatId = 'd6666666-2222-4222-8222-222222222222'
+  const finalizeSideSessionId = 'session-d6666666-7777-4777-8777-777777777777'
+  writeArchiveFork(finalizeSideChatId, finalizeSideSessionId, finalizeMainId)
+  {
+    const outcomes = await hooks.cleanupArchivedSideChats(ctx, { mainSessionId: finalizeMainId })
+    assert.equal(outcomes.length, 1, 'direct archive cleanup returns one outcome')
+    assert.deepEqual(outcomes[0].failed, [], 'direct archive cleanup has no failures')
+    assert.equal(existsSync(join(SIDE_ROOT, finalizeSideChatId)), false, 'direct archive cleanup removes the marker')
+    assert.equal(JSON.parse(readFileSync(join(SIDE_ROOT, 'journal.json'), 'utf8')).pending[finalizeSideChatId].phase, 'verify', 'the journal verify entry exists before finalize')
+    const finalized = hooks.cleanupSideChat({ sideChatId: finalizeSideChatId, sessionId: finalizeSideSessionId }, { finalize: true })
+    assert.deepEqual(finalized.failed, [], 'finalize pass has nothing left to do')
+    assert.equal(Object.prototype.hasOwnProperty.call(JSON.parse(readFileSync(join(SIDE_ROOT, 'journal.json'), 'utf8')).pending, finalizeSideChatId), false, 'finalize retires the journal entry')
+  }
 
   // Client bundle registration.
   const clientPath = join(PACKAGE_DIR, 'lib', 'client', 'index.js')
