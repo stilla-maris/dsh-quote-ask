@@ -146,7 +146,7 @@ DSH 插件可以同时注册宿主（Node）与浏览器（Web）代码：
    「添加至对话」的 `pending` 也跨重启保留（1.2.7）：启动与退出时 `normalizeMainQuoteStore()`
    逐文件只留归一化后的 `pending`，`active` 清空、`turnActive` 置 false，空状态删文件。
 
-10. **归档主对话 → 级联清理侧聊（Unreleased）**
+10. **归档主对话 → 级联清理侧聊（1.1.1）**
     - 触发：宿主 `ctx.inject(['workspaceRegistry'])` 后注册 `scoped.on('workspace/session-archived', ({ sessionId }) => queueMicrotask(...))`，监听器本身不 await（该事件在 registry 的写队列 `admitArchiveFollowUp` 里 `ctx.parallel` 派发，必须立即返回）。`cleanupArchivedSideChats(scoped, { mainSessionId })` 只匹配 `marker.fork === true` 且 `marker.mainSessionId === sessionId` 的侧聊（`mainSessionId === sessionId` 的损坏 marker 跳过）；侧聊自己的 session 被归档不会命中。
     - 启动对账：同一个 inject 回调里再调一次 `cleanupArchivedSideChats(scoped)`：`workspaceRegistry.archivedSessionIds` 是权威归档集合，扫描全部 fork marker 中 `mainSessionId ∈ archivedSessionIds` 的侧聊。`sweepSideChats` 照旧跳过 `fork && open`；归档对账是独立于它的另一条路径，因此升级前/离线期间/崩溃遗留的 open 侧聊也会被清。`sweepSideChats` 还负责消费上次崩溃留下的 journal `verify` 条目。
     - live 安全：清理前 `stopSideChatForArchive` 用 `agents.get(sessionId)` 找 live Agent，`cancel({ kind: 'user' })`（与 DSH archive-stop 同一 API，不保留 inbox）后 `Promise.race(whenIdle(), 4s)` 等 turn settle；再调 `cleanupSideChat({ sideChatId }, { scoped, finalize: false })`，由 `runArchivedSideChatCleanup` 对 outcome 调 `scheduleCloseFinalize`（5s 再删 `finalize:false`、20s 再删 `finalize:true` 并清 journal）。

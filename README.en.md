@@ -152,7 +152,7 @@ and the exact excerpt you selected.
 - **Delete on close**: the side chat's `side_chat/<id>/` directory, child session
   log, projection cache, spill data, and cleanup proof are removed; the main
   conversation and main workspace are never touched.
-- **Archiving a main conversation deletes all its side chats (Unreleased)**:
+- **Archiving a main conversation deletes all its side chats (1.1.1)**:
   archiving a main conversation (single or archive all) makes the Host listen to
   DSH's `workspace/session-archived`. Every fork side chat whose marker
   `mainSessionId` is that archived id has its live turn cancelled

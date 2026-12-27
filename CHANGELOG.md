@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. The project follows
 [Semantic Versioning](https://semver.org/) while DSH itself is pre-1.0.
 
-## [Unreleased]
+## [1.1.1] - 2026-12-28
 
 ### Added
 
